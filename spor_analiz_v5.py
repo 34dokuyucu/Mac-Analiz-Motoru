@@ -120,9 +120,9 @@ with st.sidebar:
     )
     model_secimi = st.selectbox(
         "Yapay Zeka Modeli",
-        options=["gemini-2.5-pro", "gemini-2.5-flash"],
+        options=["gemini-3.8-flash", "gemini-3.8-pro"],
         index=0,
-        help="Pro modeli derin analiz, Flash modeli hızlı sonuç üretir."
+        help="Güncel Gemini 3.8 modelleri."
     )
     st.caption("📱 Mobil kullanımda sol üstteki '>' simgesine dokunarak ayarları açabilirsiniz.")
 
