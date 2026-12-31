@@ -6,12 +6,7 @@ import pandas as pd
 import sqlite3
 import datetime
 
-st.set_page_config(
-    page_title="Spor Analiz Motoru v10.5",
-    page_icon="🏆",
-    layout="wide",
-    initial_sidebar_state="collapsed"
-)
+st.set_page_config(page_title="Spor Analiz Motoru v10.6", page_icon="🏆", layout="wide", initial_sidebar_state="collapsed")
 
 st.markdown("""
     <style>
@@ -34,8 +29,7 @@ DB_FILE = "quant_bet_tracker_v10.db"
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute(
+    conn.execute(
         "CREATE TABLE IF NOT EXISTS predictions ("
         "id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, sport TEXT, league TEXT, "
         "match_name TEXT, market TEXT, odds REAL, win_prob REAL, trap_score INTEGER, "
@@ -46,9 +40,8 @@ def init_db():
 
 def add_prediction_to_db(sport, league, match_name, market, odds, win_prob, trap_score, stake_pct):
     conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    c.execute(
+    conn.execute(
         "INSERT INTO predictions (created_at, sport, league, match_name, market, odds, win_prob, trap_score, stake_pct) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (now, sport, league, match_name, market, odds, win_prob, trap_score, stake_pct)
@@ -64,151 +57,129 @@ def load_predictions_df():
 
 init_db()
 
-def calculate_ewma(scores: list, alpha: float = 0.40) -> float:
-    if not scores:
-        return 0.0
-    ewma = float(scores[0])
+def calculate_ewma(scores, alpha=0.40):
+    ewma = float(scores[0]) if scores else 0.0
     for s in scores[1:]:
         ewma = alpha * float(s) + (1.0 - alpha) * ewma
     return ewma
 
-def kelly_criterion(win_prob: float, odds: float, fraction: float = 0.25) -> float:
+def kelly_criterion(win_prob, odds, fraction=0.25):
     if odds <= 1.0 or win_prob <= 0.0:
         return 0.0
-    b = odds - 1.0
-    p = win_prob
-    q = 1.0 - p
-    full_kelly = ((b * p) - q) / b
+    full_kelly = (((odds - 1.0) * win_prob) - (1.0 - win_prob)) / (odds - 1.0)
     return max(0.0, round(full_kelly * fraction * 100.0, 2))
 
-def run_basketball_quant_sim(
-    recent_scores, team_pace, opp_pace, opp_def_rating, line, is_over,
-    opening_odds, current_odds, missing_usage_pct, three_pt_reliance,
-    rest_days, h2h_avg_margin, simulations=10000
-):
+def run_basketball_quant_sim(recent_scores, team_pace, opp_pace, opp_def, line, is_over, op_odds, cur_odds, miss_pct, three_rate, rest_d, h2h_m, sims=10000):
     np.random.seed(42)
-    ewma_score = calculate_ewma(recent_scores, alpha=0.40)
+    ewma_s = calculate_ewma(recent_scores)
     raw_avg = float(np.mean(recent_scores))
     std_dev = float(np.std(recent_scores)) if len(recent_scores) > 1 else 4.0
-
-    expected_pace = (team_pace * 0.55) + (opp_pace * 0.45)
-    pace_factor = expected_pace / 80.0
-    def_factor = opp_def_rating / 105.0
-    usage_penalty = 1.0 - (missing_usage_pct / 100.0) * 0.35
-    fatigue_penalty = 0.95 if rest_days <= 2 else 1.0
-
-    projected_mean = ewma_score * pace_factor * def_factor * usage_penalty * fatigue_penalty
-    volatility_mult = 1.0 + max(0.0, (three_pt_reliance - 0.33) * 1.6)
-    adjusted_std = max(2.5, std_dev * volatility_mult)
-
-    sim_results = np.maximum(np.random.normal(loc=projected_mean, scale=adjusted_std, size=simulations), 0)
-    win_prob = float(np.mean(sim_results > line) if is_over else np.mean(sim_results < line))
-    implied_prob = 1.0 / current_odds
-    edge = (win_prob - implied_prob) * 100.0
-    kelly_pct = kelly_criterion(win_prob, current_odds)
-
-    trap_score = 0
-    warnings = list()
-    if is_over and (raw_avg > line + 1.5) and (projected_mean - line < 1.0):
-        trap_score += 35
-        warnings.append(f"TARİHİ SERİ TUZAĞI: Eski ort. ({raw_avg:.1f}) yüksek ama güncel beklenti ({projected_mean:.1f}) barem ({line}) sınırında.")
+    exp_pace = (team_pace * 0.55) + (opp_pace * 0.45)
+    proj_mean = ewma_s * (exp_pace / 80.0) * (opp_def / 105.0) * (1.0 - (miss_pct / 100.0) * 0.35) * (0.95 if rest_d <= 2 else 1.0)
+    adj_std = max(2.5, std_dev * (1.0 + max(0.0, (three_rate - 0.33) * 1.6)))
+    sim_res = np.maximum(np.random.normal(loc=proj_mean, scale=adj_std, size=sims), 0)
+    win_p = float(np.mean(sim_res > line) if is_over else np.mean(sim_res < line))
+    edge = (win_p - (1.0 / cur_odds)) * 100.0
+    trap = 0
+    warns = list()
+    if is_over and (raw_avg > line + 1.5) and (proj_mean - line < 1.0):
+        trap += 35
+        warns.append(f"TARİHİ SERİ TUZAĞI: Eski ort. ({raw_avg:.1f}) yüksek ama beklenti ({proj_mean:.1f}) barem ({line}) sınırında.")
     if opp_pace < 75.0 and team_pace > 80.0:
-        trap_score += 25
-        warnings.append(f"TEMPO BOĞULMASI: Rakip oyunu yavaşlatıyor (Pace: {opp_pace}).")
-    if current_odds - opening_odds >= 0.12:
-        trap_score += 25
-        warnings.append(f"TERS ORAN HAREKETİ: Oran {opening_odds} -> {current_odds} yükseldi.")
-    if abs(h2h_avg_margin) >= 20.0:
-        trap_score += 20
-        warnings.append(f"H2H FARK REHAVETİ: Önceki maçlarda ort. {abs(h2h_avg_margin):.0f} fark oluşmuş.")
-    if missing_usage_pct >= 20.0:
-        trap_score += 25
-        warnings.append(f"KADRO KAYBI: Hücumların %{missing_usage_pct:.0f}'ini kullanan skorer eksik.")
-    if three_pt_reliance >= 0.42:
-        trap_score += 15
-        warnings.append("YÜKSEK ÜÇLÜK VARYANSI: Dış şut bağımlılığı yüksek.")
+        trap += 25
+        warns.append(f"TEMPO BOĞULMASI: Rakip yavaş oynuyor (Pace: {opp_pace}).")
+    if cur_odds - op_odds >= 0.12:
+        trap += 25
+        warns.append(f"TERS ORAN HAREKETİ: Oran {op_odds} -> {cur_odds} yükseldi.")
+    if abs(h2h_m) >= 20.0:
+        trap += 20
+        warns.append(f"H2H FARK REHAVETİ: Önceki maçlarda ort. {abs(h2h_m):.0f} fark oluşmuş.")
+    if miss_pct >= 20.0:
+        trap += 25
+        warns.append(f"KADRO KAYBI: Hücumların %{miss_pct:.0f}'ini kullanan skorer eksik.")
+    return {"ewma": round(ewma_s, 2), "mean": round(proj_mean, 2), "prob": round(win_p * 100.0, 1), "edge": round(edge, 1), "kelly": kelly_criterion(win_p, cur_odds), "trap": min(100, trap), "warns": warns, "dist": sim_res}
 
-    return {
-        "ewma_score": round(ewma_score, 2), "projected_mean": round(projected_mean, 2),
-        "win_prob": round(win_prob * 100.0, 1), "edge": round(edge, 1),
-        "kelly_pct": kelly_pct, "trap_score": min(100, trap_score),
-        "warnings": warnings, "sim_distribution": sim_results
-    }
-
-def run_football_quant_sim(
-    home_xg_list, away_xg_list, home_xga_avg, away_xga_avg,
-    home_actual_goals_avg, away_actual_goals_avg, line, is_over,
-    opening_odds, current_odds, glicko_uncertainty, simulations=10000
-):
+def run_football_quant_sim(h_xg, a_xg, h_xga, a_xga, h_act, a_act, line, is_over, op_odds, cur_odds, glicko_rd, sims=10000):
     np.random.seed(42)
-    home_ewma_xg = calculate_ewma(home_xg_list, alpha=0.40)
-    away_ewma_xg = calculate_ewma(away_xg_list, alpha=0.40)
-    home_overperf = home_actual_goals_avg - home_ewma_xg
-    away_overperf = away_actual_goals_avg - away_ewma_xg
-
-    adj_home_xg = home_ewma_xg - (home_overperf * 0.25 if home_overperf > 0.4 else 0.0)
-    adj_away_xg = away_ewma_xg - (away_overperf * 0.25 if away_overperf > 0.4 else 0.0)
-
-    lambda_home = ((adj_home_xg + away_xga_avg) / 2.0) * 1.07
-    lambda_away = ((adj_away_xg + home_xga_avg) / 2.0) * 0.95
-
-    h_sim = np.random.poisson(lam=max(0.1, lambda_home), size=simulations)
-    a_sim = np.random.poisson(lam=max(0.1, lambda_away), size=simulations)
-    for i in range(simulations):
-        if h_sim[i] == 1 and a_sim[i] == 0 and np.random.rand() < 0.05:
-            h_sim[i] = 0
-
+    h_ewma = calculate_ewma(h_xg)
+    a_ewma = calculate_ewma(a_xg)
+    h_over = h_act - h_ewma
+    a_over = a_act - a_ewma
+    lam_h = (((h_ewma - (h_over * 0.25 if h_over > 0.4 else 0.0)) + a_xga) / 2.0) * 1.07
+    lam_a = (((a_ewma - (a_over * 0.25 if a_over > 0.4 else 0.0)) + h_xga) / 2.0) * 0.95
+    h_sim = np.random.poisson(lam=max(0.1, lam_h), size=sims)
+    a_sim = np.random.poisson(lam=max(0.1, lam_a), size=sims)
     tot_sim = h_sim + a_sim
-    win_prob = float(np.mean(tot_sim > line) if is_over else np.mean(tot_sim < line))
-    btts_prob = float(np.mean((h_sim > 0) & (a_sim > 0))) * 100.0
-    implied_prob = 1.0 / current_odds
-    edge = (win_prob - implied_prob) * 100.0
-    kelly_pct = kelly_criterion(win_prob, current_odds)
+    win_p = float(np.mean(tot_sim > line) if is_over else np.mean(tot_sim < line))
+    edge = (win_p - (1.0 / cur_odds)) * 100.0
+    trap = (30 if (h_over > 0.5 or a_over > 0.5) else 0) + (25 if glicko_rd >= 75 else 0)
+    warns = list()
+    if h_over > 0.5 or a_over > 0.5:
+        warns.append("xG BİTİRİCİLİK SAPMASI: xG beklentisinin çok üzerinde gol atılmış.")
+    if glicko_rd >= 75:
+        warns.append("GLICKO-2 BELİRSİZLİK: Kadro veya form istikrarsızlığı yüksek.")
+    return {"xg": round(lam_h + lam_a, 2), "prob": round(win_p * 100.0, 1), "edge": round(edge, 1), "kelly": kelly_criterion(win_p, cur_odds), "trap": min(100, trap), "warns": warns, "dist": tot_sim}
 
-    trap_score = 0
-    warnings = list()
-    if home_overperf > 0.50 or away_overperf > 0.50:
-        trap_score += 30
-        warnings.append("xG BİTİRİCİLİK SAPMASI: xG beklentisinin çok üzerinde gol atılmış.")
-    if glicko_uncertainty >= 75:
-        trap_score += 25
-        warnings.append(f"GLICKO-2 BELİRSİZLİK ({glicko_uncertainty}/100): Kadro/form istikrarsız.")
-    if current_odds - opening_odds >= 0.12:
-        trap_score += 25
-        warnings.append(f"TERS ORAN HAREKETİ: Oran {opening_odds} -> {current_odds} yükseldi.")
+BASKETBALL_PROMPT = "[BASKETBOL KUANTUM ANALİZ v10.6] Yüklenen bültendeki TÜM basketbol maçlarını lig lig ayır, internet aramasıyla sakat/kadro dışı oyuncuları kontrol et, 40 dk / 48 dk süre farkını ve Tempo (Pace) daralmasını denetle. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini Periyot & Maç Skoru ve tek cümlelik Gerekçe yaz. En sona Banko 3'lü ve Tuzak Maçları ekle."
+FOOTBALL_PROMPT = "[FUTBOL xG & DEVRE ANALİZ v10.6] Yüklenen bültendeki TÜM futbol maçlarını lig lig ayır, internet aramasıyla sakat/cezalı oyuncuları doğrula, xG sapmalarını ve 0-0 / 1-0 düşük skor ihtimallerini kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini xG, İY/MS Skoru ve Gerekçe yaz. En sona Banko 3'lü ve Tuzak Maçları ekle."
+LIVE_PROMPT = "[CANLI MAÇ ANALİZ v10.6] Yüklenen canlı maç ekran görüntüsünü incele: kalan sürede gereken sayı/gol hızını, erken faul/kart problemine giren oyuncuları ve en mantıklı canlı baremi hesapla."
 
-    return {
-        "total_xg": round(lambda_home + lambda_away, 2), "btts_prob": round(btts_prob, 1),
-        "win_prob": round(win_prob * 100.0, 1), "edge": round(edge, 1),
-        "kelly_pct": kelly_pct, "trap_score": min(100, trap_score),
-        "warnings": warnings, "sim_distribution": tot_sim
-    }
-
-BASKETBALL_PROMPT = """[BASKETBOL KUANTUM ANALİZ VE TUZAK MOTORU v10.5]
-Yüklenen bültendeki TÜM basketbol maçlarını lig lig ayır, internet aramasıyla sakat/kadro dışı oyuncuları doğrula, 40 dk / 48 dk süre farkını ve Tempo (Pace) daralmasını kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini Periyot & Maç Skoru ve tek cümlelik Kuantum Gerekçe yaz. En sona Banko 3'lü ve Tuzak Maçları ekle."""
-
-FOOTBALL_PROMPT = """[FUTBOL xG, DIXON-COLES VE DEVRE ANALİZ MOTORU v10.5]
-Yüklenen bültendeki TÜM futbol maçlarını lig lig ayır, internet aramasıyla sakat/cezalı oyuncuları doğrula, xG sapmalarını ve 0-0 / 1-0 düşük skor ihtimallerini kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini xG, İY/MS Skoru ve Kuantum Gerekçe yaz. En sona Banko 3'lü ve Tuzak Maçları ekle."""
-
-LIVE_INPLAY_PROMPT = """[CANLI MAÇ MOMENTUM VE FAUL ANALİZİ v10.5]
-Yüklenen canlı maç ekran görüntüsünü incele: kalan sürede gereken sayı/gol hızını (PPM/GPM), erken faul/kart problemine giren yıldız oyuncuları ve en mantıklı canlı baremi hesapla."""
-
-st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v10.5 Omega</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">Canlı Kadro • Monte Carlo • EWMA • Dixon-Coles • Kombine Risk & Kasa Günlüğü</p></div>', unsafe_allow_html=True)
+st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v10.6 Omega</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">Canlı Kadro • Monte Carlo • EWMA • Dixon-Coles • Kombine Risk & Kasa Günlüğü</p></div>', unsafe_allow_html=True)
 
 with st.sidebar:
     st.header("⚙️ Motor Ayarları")
     default_key = st.secrets.get("GEMINI_API_KEY", "") if hasattr(st, "secrets") else ""
     api_key = st.text_input("Google Gemini API Anahtarı", value=default_key, type="password")
-    model_secimi = st.selectbox("Model", ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"], index=0)
-    use_web_search = st.checkbox("🌐 Canlı Kadro Web Taraması", value=True)
-    sim_sayisi = st.slider("Monte Carlo Simülasyon", 5000, 50000, 10000, 5000)
+    model_secimi = st.selectbox("Model", ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"), index=0)
+    use_web = st.checkbox("🌐 Canlı Kadro Web Taraması", value=True)
+    sim_n = st.slider("Monte Carlo Simülasyon", 5000, 50000, 10000, 5000)
 
-def run_gemini_vision(prompt_text, images, extra_note=""):
+def ask_gemini(prompt_txt, imgs, note=""):
     genai.configure(api_key=api_key)
-    final_prompt = prompt_text + (f"\nEK TALİMAT: {extra_note}" if extra_note else "")
-    payload = [final_prompt] + images
-    if use_web_search:
+    full_p = prompt_txt + (f"\nEK TALİMAT: {note}" if note else "")
+    payload = list((full_p,)) + imgs
+    if use_web:
         try:
             return genai.GenerativeModel(model_secimi, tools="google_search_retrieval").generate_content(payload).text
         except Exception:
-            return genai.GenerativeModel(model_secimi).generate_content(payload).text
+            pass
+    return genai.GenerativeModel(model_secimi).generate_content(payload).text
+
+def render_panel(title, icon, prompt_txt, pfx):
+    rk = f"rep_{pfx}"
+    if rk not in st.session_state:
+        st.session_state[rk] = ""
+    files = st.file_uploader(f"{icon} {title} Bülten Ekran Görüntüsü Yükleyin", type=("png", "jpg", "jpeg"), accept_multiple_files=True, key=f"u_{pfx}")
+    if files:
+        imgs = list((Image.open(f) for f in files))
+        cols = st.columns(min(len(imgs), 4))
+        for idx, im in enumerate(imgs):
+            cols[idx % 4].image(im, use_container_width=True)
+        nt = st.text_input("Özel Filtre (Opsiyonel)", key=f"n_{pfx}")
+        if st.button(f"🚀 {title.upper()} ANALİZİNİ BAŞLAT", key=f"b_{pfx}", use_container_width=True):
+            if not api_key:
+                st.error("⚠️ Sol üstteki '>>' okundan Google Gemini API Anahtarınızı girin.")
+            else:
+                with st.spinner("🔍 Maçlar ve canlı kadrolar analiz ediliyor..."):
+                    try:
+                        st.session_state[rk] = ask_gemini(prompt_txt, imgs, nt)
+                    except Exception as e:
+                        st.error(f"Hata: {e}")
+    if st.session_state[rk]:
+        st.markdown(st.session_state[rk])
+        st.download_button("📥 Raporu İndir (.txt)", st.session_state[rk], file_name=f"{title}_Analiz.txt", key=f"d_{pfx}", use_container_width=True)
+
+t1, t2, t3, t4, t5, t6 = st.tabs(("🏀 BASKETBOL", "⚽ FUTBOL", "⚡ CANLI MAÇ", "🧮 MONTE CARLO", "🎯 KOMBİNE", "📊 GÜNLÜK"))
+with t1:
+    render_panel("Basketbol", "🏀", BASKETBALL_PROMPT, "bk")
+with t2:
+    render_panel("Futbol", "⚽", FOOTBALL_PROMPT, "fb")
+with t3:
+    lf = st.file_uploader("📸 Canlı Maç Ekranı Yükleyin", type=("png", "jpg", "jpeg"), accept_multiple_files=True, key="lv")
+    if lf:
+        li = list((Image.open(f) for f in lf))
+        qt = st.text_input("Canlı Barem / Soru")
+        if st.button("⚡ CANLI ANALİZİ BAŞLAT", use_container_width=True) and api_key:
+            with st.spinner("⚡ Hesaplanıyor..."):
+                st.markdown(ask_gemini(LIVE_PROMPT, li, qt))
+with t4:
