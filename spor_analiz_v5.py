@@ -100,16 +100,12 @@ def ask_gemini(prompt_txt, imgs, note=""):
     try:
         genai.configure(api_key=api_key)
         full_p = prompt_txt + (f"\nEK FİLTRE: {note}" if note else "")
-        
-        # Görsellerin çok büyük olup zaman aşımı (Timeout) yaratmasını engelle
         optimized_imgs = []
         for im in imgs:
             im_copy = im.copy()
             im_copy.thumbnail((1600, 1600))
             optimized_imgs.append(im_copy)
-            
         payload = [full_p] + optimized_imgs
-        
         if use_web:
             try:
                 return genai.GenerativeModel(model_secimi, tools="google_search_retrieval").generate_content(payload).text
@@ -163,3 +159,4 @@ def run_auto_pipeline(title, icon, prompt_txt, pfx):
             st.subheader("🧮 Otomatik 10.000x Monte Carlo & Tuzak Sonuçları")
             for idx, s in enumerate(st.session_state[sk]):
                 with st.expander(f"📊 {s['match_name']} | {s['market']} | Olasılık: %{s['win_prob']} | Tuzak: %{s['trap_score']}", expanded=True):
+                    c1, c2, c3, c4 = st.columns(4)
