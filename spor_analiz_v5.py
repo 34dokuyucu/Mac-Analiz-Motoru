@@ -3,6 +3,7 @@ from PIL import Image
 import google.generativeai as genai
 import numpy as np
 import pandas as pd
+import requests
 import sqlite3
 import json
 import re
@@ -12,7 +13,7 @@ import datetime
 # 1. SAYFA AYARLARI VE PROFESYONEL KARANLIK TEMA
 # ==============================================================================
 st.set_page_config(
-    page_title="Spor Analiz Motoru v8.0 Quantum Ultimate",
+    page_title="Spor Analiz Motoru v9.0 Quantum Apex",
     page_icon="🏆",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -23,11 +24,11 @@ st.markdown("""
     .main { background-color: #0b0f19; color: #f8fafc; }
     .stTabs [data-baseweb="tab-list"] { gap: 8px; flex-wrap: wrap; }
     .stTabs [data-baseweb="tab"] {
-        height: 52px;
+        height: 50px;
         background-color: #1e293b;
         border-radius: 10px 10px 0px 0px;
-        padding: 10px 18px;
-        font-size: 15px;
+        padding: 10px 16px;
+        font-size: 14px;
         font-weight: bold;
         color: #cbd5e1;
     }
@@ -49,7 +50,7 @@ st.markdown("""
 # ==============================================================================
 # 2. KALICI PERFORMANS VE KASA GÜNLÜĞÜ (SQLite)
 # ==============================================================================
-DB_FILE = "quant_bet_tracker_v8.db"
+DB_FILE = "quant_bet_tracker_v9.db"
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
@@ -99,7 +100,35 @@ def load_predictions_df():
 init_db()
 
 # ==============================================================================
-# 3. MATEMATİKSEL MOTOR: MONTE CARLO, EWMA, DIXON-COLES, NEGATİF BİNOM, KELLY
+# 3. HARİCİ VERİ SAĞLAYICI KATMANI (API-SPORTS / SOFASCORE TARZI VERİ ÇEKME)
+# ==============================================================================
+def fetch_api_sports_team_stats(sport: str, team_name: str, api_sports_key: str) -> dict:
+    if not api_sports_key or not team_name.strip():
+        return {"ok": False, "msg": "API-Sports anahtarı veya takım adı eksik."}
+    try:
+        if sport == "football":
+            url = "https://api-sports.io"
+            headers = {"x-apisports-key": api_sports_key}
+            resp = requests.get(url, headers=headers, params={"search": team_name.strip()}, timeout=10)
+            data = resp.json()
+            if data.get("response"):
+                t_info = data["response"][0]["team"]
+                return {"ok": True, "team_id": t_info["id"], "name": t_info["name"]}
+            return {"ok": False, "msg": "Futbol takımı bulunamadı."}
+        else:
+            url = "https://api-sports.io"
+            headers = {"x-apisports-key": api_sports_key}
+            resp = requests.get(url, headers=headers, params={"search": team_name.strip()}, timeout=10)
+            data = resp.json()
+            if data.get("response"):
+                t_info = data["response"][0]
+                return {"ok": True, "team_id": t_info["id"], "name": t_info["name"]}
+            return {"ok": False, "msg": "Basketbol takımı bulunamadı."}
+    except Exception as e:
+        return {"ok": False, "msg": f"Bağlantı hatası: {str(e)}"}
+
+# ==============================================================================
+# 4. MATEMATİKSEL MOTOR: MONTE CARLO, EWMA, DIXON-COLES, NEGATİF BİNOM, KELLY
 # ==============================================================================
 def calculate_ewma(scores: list, alpha: float = 0.40) -> float:
     if not scores:
@@ -146,7 +175,6 @@ def run_basketball_quant_sim(
 
     projected_mean = ewma_score * pace_factor * def_factor * usage_penalty * fatigue_penalty
 
-    # Negatif Binom Varyans Düzeltmesi (Dış şut bağımlılığı oynaklığı artırır)
     volatility_mult = 1.0 + max(0.0, (three_pt_reliance - 0.33) * 1.6)
     adjusted_std = max(2.5, std_dev * volatility_mult)
 
@@ -225,44 +253,9 @@ def run_football_quant_sim(
     h_sim = np.random.poisson(lam=max(0.1, lambda_home), size=simulations)
     a_sim = np.random.poisson(lam=max(0.1, lambda_away), size=simulations)
 
-    # Dixon-Coles Düşük Skor Korelasyon Düzeltmesi
     for i in range(simulations):
         if h_sim[i] == 1 and a_sim[i] == 0 and np.random.rand() < 0.05:
             h_sim[i] = 0
 
     tot_sim = h_sim + a_sim
     win_prob = float(np.mean(tot_sim > line) if is_over else np.mean(tot_sim < line))
-    btts_prob = float(np.mean((h_sim > 0) & (a_sim > 0))) * 100.0
-    implied_prob = 1.0 / current_odds
-    edge = (win_prob - implied_prob) * 100.0
-    kelly_pct = kelly_criterion(win_prob, current_odds)
-
-    trap_score = 0
-    warnings = []
-    if home_overperf > 0.50 or away_overperf > 0.50:
-        trap_score += 30
-        warnings.append("xG BİTİRİCİLİK SAPMASI: Takım(lar) son maçlarda xG beklentisinin çok üzerinde şans golü bulmuş; gol düşüşü yaşanabilir.")
-    if glicko_uncertainty >= 75:
-        trap_score += 25
-        warnings.append(f"GLICKO-2 YÜKSEK BELİRSİZLİK ({glicko_uncertainty}/100): Kadro değişimi veya form istikrarsızlığı nedeniyle sürpriz ihtimali yüksek.")
-    if current_odds - opening_odds >= 0.12:
-        trap_score += 25
-        warnings.append(f"TERS ORAN HAREKETİ: Oran {opening_odds} -> {current_odds} yükseldi.")
-
-    return {
-        "lambda_home": round(lambda_home, 2),
-        "lambda_away": round(lambda_away, 2),
-        "total_xg": round(lambda_home + lambda_away, 2),
-        "btts_prob": round(btts_prob, 1),
-        "win_prob": round(win_prob * 100.0, 1),
-        "implied_prob": round(implied_prob * 100.0, 1),
-        "edge": round(edge, 1),
-        "kelly_pct": kelly_pct,
-        "trap_score": min(100, trap_score),
-        "warnings": warnings
-    }
-
-# ==============================================================================
-# 4. GEMINI AI SİSTEM KOMUTLARI (CANLI ARAMA + JSON VERİ KÖPRÜSÜ DAHİL)
-# ==============================================================================
-BASKETBALL_PROMPT = """
