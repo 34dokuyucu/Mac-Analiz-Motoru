@@ -92,7 +92,7 @@ with st.sidebar:
     st.header("⚙️ Ayarlar")
     default_key = st.secrets.get("GEMINI_API_KEY", "") if hasattr(st, "secrets") else ""
     api_key = st.text_input("Google Gemini API Anahtarı", value=default_key, type="password")
-model_secimi = st.selectbox("Model", ("gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.1-pro-preview"), index=0)
+    model_secimi = st.selectbox("Model", ("gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.1-pro-preview"), index=0)
     use_web = st.checkbox("🌐 Canlı Kadro Web Taraması", value=True)
     sim_n = st.slider("Simülasyon Sayısı", 5000, 30000, 10000, 5000)
 
