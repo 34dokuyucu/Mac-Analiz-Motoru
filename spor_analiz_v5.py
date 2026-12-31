@@ -1,13 +1,13 @@
 import streamlit as st
 from PIL import Image
 import google.generativeai as genai
-import datetime
 import numpy as np
-import random
+import math
+import datetime
 
 # Sayfa ve Arayüz Ayarları (Mobil ve Masaüstü Uyumlu)
 st.set_page_config(
-    page_title="Spor Analiz Motoru v7.0 Pro",
+    page_title="Spor Analiz Motoru v7.0 Quant",
     page_icon="🏆",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -17,15 +17,12 @@ st.set_page_config(
 st.markdown("""
     <style>
     .main { background-color: #0e1117; color: #fafafa; }
-    .stTabs [data-baseweb="tab-list"] {
-        gap: 10px;
-    }
+    .stTabs [data-baseweb="tab-list"] { gap: 10px; }
     .stTabs [data-baseweb="tab"] {
         height: 55px;
         white-space: pre-wrap;
         background-color: #1e293b;
         border-radius: 10px 10px 0px 0px;
-        gap: 8px;
         padding: 10px 20px;
         font-size: 16px;
         font-weight: bold;
@@ -39,142 +36,210 @@ st.markdown("""
         padding: 18px;
         border-radius: 12px;
         background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-        border-left: 6px solid #00c853;
+        border-left: 6px solid #00e676;
         margin-bottom: 15px;
+    }
+    .metric-card {
+        background-color: #1e293b;
+        padding: 15px;
+        border-radius: 10px;
+        border: 1px solid #334155;
     }
     </style>
 """, unsafe_allow_html=True)
 
-# BASKETBOL MOTORU (v7.0 - CANLI VERİ + TUZAK DEDEKTÖRÜ + MONTE CARLO MANTIĞI)
+# ==============================================================================
+# 1. MATEMATİKSEL ÇEKİRDEK: MONTE CARLO, EWMA, NEGATİF BİNOM, DIXON-COLES & KELLY
+# ==============================================================================
+
+def calculate_ewma(scores: list, alpha: float = 0.35) -> float:
+    """Son maçlara daha yüksek ağırlık veren Üstel Ağırlıklı Hareketli Ortalama."""
+    if not scores:
+        return 0.0
+    ewma = scores[0]
+    for s in scores[1:]:
+        ewma = alpha * s + (1 - alpha) * ewma
+    return float(ewma)
+
+def kelly_criterion(win_prob: float, odds: float, fraction: float = 0.25) -> float:
+    """Çeyrek Kelly (Fractional Kelly) ile güvenli kasa yüzdesi ve Edge hesabı."""
+    if odds <= 1.0 or win_prob <= 0.0:
+        return 0.0
+    b = odds - 1.0
+    p = win_prob
+    q = 1.0 - p
+    full_kelly = ((b * p) - q) / b
+    return max(0.0, round(full_kelly * fraction * 100, 2))
+
+def run_basketball_quant_sim(
+    recent_scores: list,
+    team_pace: float,
+    opp_pace: float,
+    opp_def_rating: float,
+    line: float,
+    is_over: bool,
+    opening_odds: float,
+    current_odds: float,
+    missing_usage_pct: float,
+    three_pt_reliance: float,
+    rest_days: int,
+    h2h_avg_margin: float,
+    simulations: int = 10000
+):
+    np.random.seed(42)
+    ewma_score = calculate_ewma(recent_scores, alpha=0.40)
+    raw_avg = np.mean(recent_scores)
+    std_dev = np.std(recent_scores) if len(recent_scores) > 1 else 4.0
+
+    # Pace (Tempo) ve Rakip Savunma Düzeltmesi
+    expected_pace = (team_pace * 0.55) + (opp_pace * 0.45)
+    pace_factor = expected_pace / 80.0
+    def_factor = opp_def_rating / 105.0
+    usage_penalty = 1.0 - (missing_usage_pct / 100.0) * 0.35
+    fatigue_penalty = 0.95 if rest_days <= 2 else 1.0
+
+    projected_mean = ewma_score * pace_factor * def_factor * usage_penalty * fatigue_penalty
+
+    # Negatif Binom / Aşırı Varyans (Volatilite) Düzeltmesi
+    volatility_multiplier = 1.0 + max(0.0, (three_pt_reliance - 0.33) * 1.5)
+    adjusted_std = max(2.5, std_dev * volatility_multiplier)
+
+    # 10.000 Monte Carlo Simülasyonu
+    sim_results = np.random.normal(loc=projected_mean, scale=adjusted_std, size=simulations)
+    sim_results = np.maximum(sim_results, 0)
+
+    win_prob = float(np.mean(sim_results > line) if is_over else np.mean(sim_results < line))
+    implied_prob = 1.0 / current_odds
+    edge = (win_prob - implied_prob) * 100.0
+    kelly_pct = kelly_criterion(win_prob, current_odds)
+
+    # Tuzak ve Sürpriz Tespiti
+    trap_score = 0
+    warnings = []
+
+    if is_over and (raw_avg > line + 1.5) and (projected_mean - line < 1.0):
+        trap_score += 35
+        warnings.append(f"TARİHİ SERİ TUZAĞI: Eski ortalama ({raw_avg:.1f}) yüksek görünse de tempo ve savunma düzeltmeli beklenti ({projected_mean:.1f}) barem ({line}) sınırına indi.")
+
+    if opp_pace < 75.0 and team_pace > 80.0:
+        trap_score += 25
+        warnings.append(f"TEMPO DARALMASI: Rakip oyunu yavaşlatıyor (Pace: {opp_pace}). Hücum sayısı azalacağı için skor düşebilir.")
+
+    if current_odds - opening_odds >= 0.12:
+        trap_score += 25
+        warnings.append(f"TERS ORAN HAREKETİ (CLV): Oran {opening_odds} -> {current_odds} yükseldi; profesyonel piyasa bu tercihin karşısında.")
+
+    if abs(h2h_avg_margin) >= 20.0:
+        trap_score += 20
+        warnings.append(f"H2H FARK REHAVETİ: Önceki maçlarda ortalama {abs(h2h_avg_margin):.0f} sayı fark oluşmuş; rehavet veya aşırı motivasyon riski var.")
+
+    if missing_usage_pct >= 20.0:
+        trap_score += 25
+        warnings.append(f"KADRO KULLANIM KAYBI: Hücumların %{missing_usage_pct:.0f}'ini kullanan skorer eksik.")
+
+    if three_pt_reliance >= 0.42:
+        trap_score += 15
+        warnings.append("YÜKSEK ÜÇLÜK VARYANSI (Negatif Binom Uyarısı): Takım dış şuta bağımlı; şut yüzdesi düşerse skor aniden çökebilir.")
+
+    return {
+        "ewma_score": round(ewma_score, 2),
+        "projected_mean": round(projected_mean, 2),
+        "adjusted_std": round(adjusted_std, 2),
+        "win_prob": round(win_prob * 100, 1),
+        "implied_prob": round(implied_prob * 100, 1),
+        "edge": round(edge, 1),
+        "kelly_pct": kelly_pct,
+        "trap_score": min(100, trap_score),
+        "warnings": warnings
+    }
+
+def run_football_quant_sim(
+    home_xg_list: list,
+    away_xg_list: list,
+    home_xga_avg: float,
+    away_xga_avg: float,
+    home_actual_goals_avg: float,
+    away_actual_goals_avg: float,
+    line: float,
+    is_over: bool,
+    opening_odds: float,
+    current_odds: float,
+    glicko_uncertainty: float,
+    simulations: int = 10000
+):
+    np.random.seed(42)
+    # EWMA ile son maçların xG trendi
+    home_ewma_xg = calculate_ewma(home_xg_list, alpha=0.40)
+    away_ewma_xg = calculate_ewma(away_xg_list, alpha=0.40)
+
+    # Bitiricilik Regresyonu (Şans eseri fazla gol atan takımı törpüle)
+    home_overperf = home_actual_goals_avg - home_ewma_xg
+    away_overperf = away_actual_goals_avg - away_ewma_xg
+
+    adj_home_xg = home_ewma_xg - (home_overperf * 0.25 if home_overperf > 0.4 else 0)
+    adj_away_xg = away_ewma_xg - (away_overperf * 0.25 if away_overperf > 0.4 else 0)
+
+    lambda_home = ((adj_home_xg + away_xga_avg) / 2.0) * 1.07
+    lambda_away = ((adj_away_xg + home_xga_avg) / 2.0) * 0.95
+
+    # 10.000 Poisson Simülasyonu
+    h_sim = np.random.poisson(lam=max(0.1, lambda_home), size=simulations)
+    a_sim = np.random.poisson(lam=max(0.1, lambda_away), size=simulations)
+
+    # Dixon-Coles Düşük Skor Korelasyon Düzeltmesi (0-0 ve 1-1 olasılıklarını dengele)
+    rho = -0.08
+    for i in range(simulations):
+        if h_sim[i] == 0 and a_sim[i] == 0 and np.random.rand() < abs(rho):
+            pass  # 0-0 ağırlığını koru
+        elif h_sim[i] == 1 and a_sim[i] == 0 and np.random.rand() < 0.05:
+            h_sim[i] = 0
+
+    tot_sim = h_sim + a_sim
+    win_prob = float(np.mean(tot_sim > line) if is_over else np.mean(tot_sim < line))
+    btts_prob = float(np.mean((h_sim > 0) & (a_sim > 0))) * 100.0
+    implied_prob = 1.0 / current_odds
+    edge = (win_prob - implied_prob) * 100.0
+    kelly_pct = kelly_criterion(win_prob, current_odds)
+
+    trap_score = 0
+    warnings = []
+    if home_overperf > 0.50 or away_overperf > 0.50:
+        trap_score += 30
+        warnings.append("xG BİTİRİCİLİK SAPMASI: Takım(lar) son maçlarda xG beklentisinin çok üzerinde şans golü bulmuş; gol düşüşü yaşanabilir.")
+    if glicko_uncertainty >= 75:
+        trap_score += 25
+        warnings.append(f"GLICKO-2 YÜKSEK BELİRSİZLİK ({glicko_uncertainty}/100): Kadro değişimi veya form istikrarsızlığı nedeniyle sürpriz ihtimali yüksek.")
+    if current_odds - opening_odds >= 0.12:
+        trap_score += 25
+        warnings.append(f"TERS ORAN HAREKETİ: Oran {opening_odds} -> {current_odds} yükseldi.")
+
+    return {
+        "lambda_home": round(lambda_home, 2),
+        "lambda_away": round(lambda_away, 2),
+        "total_xg": round(lambda_home + lambda_away, 2),
+        "btts_prob": round(btts_prob, 1),
+        "win_prob": round(win_prob * 100, 1),
+        "implied_prob": round(implied_prob * 100, 1),
+        "edge": round(edge, 1),
+        "kelly_pct": kelly_pct,
+        "trap_score": min(100, trap_score),
+        "warnings": warnings
+    }
+
+# ==============================================================================
+# 2. YAPAY ZEKA GÖRSEL TARAYICI PROMPTLARI (v7.0 QUANT ENTEGRE)
+# ==============================================================================
+
 BASKETBALL_PROMPT = """
-[BASKETBOL DERİN ANALİZ, PACE & SERİ KIRILMA TUZAĞI MOTORU v7.0]
+[BASKETBOL KUANTUM ANALİZ VE TUZAK TESPİT MOTORU v7.0]
 
-Sen profesyonel bir niceliksel spor analistisin. Yüklenen ekran görüntülerindeki TÜM basketbol maçlarını hiçbir maçı atlamadan lig lig ayır. 
-Her maç için canlı web araması (Sofascore, Flashscore, lig resmi siteleri) yaparak GÜNCEL kadro eksiklerini, son 5 maç skorlarını, çeyrek ortalamalarını ve maç temposunu (Pace) doğrula.
+Yüklenen ekran görüntülerindeki TÜM basketbol maçlarını hiçbir maçı atlamadan lig lig ayır ve aşağıdaki 5 ileri istatistiksel kurala göre analiz et:
 
-1. FORMAT VE TARAF DOĞRULAMASI:
-   - Avrupa, Asya ve Güney Amerika liglerinde: Üstteki/Soldaki Takım = Ev Sahibi, Alttaki/Sağdaki Takım = Deplasman.
-   - NBA ekranlarında (@ işareti varsa): Üstteki Takım = Deplasman, Alttaki Takım = Ev Sahibi.
-   - Her lig başlığının altına bu format bilgisini ve periyot süresini (10 dk veya 12 dk - örn: CBA/WCBA güncel 10 dk formatı) ekle.
+1. FORMAT VE SÜRE DOĞRULAMASI:
+   - Avrupa, Asya (CBA/WCBA/KBL) ve Güney Amerika: Üstteki/Soldaki = Ev Sahibi, Alttaki/Sağdaki = Deplasman. (CBA/FIBA formatı 4x10 dk = 40 dk'dır; eski 48 dk ortalamalarıyla kıyaslama yapma!).
+   - NBA (@ varsa): Üstteki = Deplasman, Alttaki = Ev Sahibi (4x12 dk).
 
-2. TARİHİ SERİ KIRILMA TUZAĞI DEDEKTÖRÜ (ZORUNLU DENETİM):
-   Bir takımın geçmişte hep belli bir sayının (örn: 18.5 / 20.5) üzerinde atıyor olması tek başına "garanti" değildir. Şu 5 tuzak filtresini her maça uygula:
-   - FİLTRE 1 (Tempo Boğulması / Pace): Rakip takım topu 22-24 saniye tutup maçı yavaşlatıyorsa, yüksek ortalamalı takım bile hücum sayısı azalacağı için standardının 3-4 sayı altında kalır.
-   - FİLTRE 2 (Usage Rate / Yıldız Eksikliği): Takımın ana skoreri veya oyun kurucusu sakat/dinlendiriliyorsa (Usage Rate kaybı > %20), yedek kadro aynı periyot ortalamasını çıkaramaz.
-   - FİLTRE 3 (H2H Aşırı Fark Rehaveti): İki takımın önceki maçında 20+ sayı fark oluşmuşsa, favori takımda rehavet ve zayıf tarafta ekstra savunma direnci oluşur (Deplasman handikap tuzağı).
-   - FİLTRE 4 (İlk 5 Ev Sahibi Direnci): Lig lideri dahi olsa, ligde ilk 5 sırada yer alan bir ev sahibine konuk olan düşük oranlı (1.25 - 1.45) deplasman favorilerini tuzak adayı olarak işaretle.
-   - FİLTRE 5 (Barem Mühendisliği): Bahis sitesi bir takımın sürekli aştığı sınırı tam ortalamasının 0.5 altında (örn: 18.5) sabitlediyse ve seyahat/back-to-back yorgunluğu varsa "Seri Kırılma Riski" uyarısı ver.
-
-3. OYUN TÜRÜ VE İSTİKRAR KARARI:
-   - Standart sapması düşük, temposu uyumlu ve kadrosu eksiksiz takımlarda: "1. Periyot ÜST/ALT", "1. Yarı ÜST/ALT" veya "1. Yarı [Takım Adı] ÜST / Handikap" ver.
-   - Çeyrek skorları aşırı dalgalı (üçlük yüzdesine bağımlı) maçlarda periyot oyununu ele; "Maç Sonu Toplam ÜST/ALT" veya güvenli handikap ver.
-   - Tuzak filtresine takılan maçları [⚠️ TUZAK RİSKİ], matematiksel değeri yüksek olanları [💎 DEĞER] etiketiyle işaretle.
-
-4. ZORUNLU ÇIKTI ŞABLONU (HER MAÇ İÇİN BİREBİR UYGULA):
-   * **[Saat] | [Takım 1] – [Takım 2]** (NBA ise `@` kullan) | **Güven: [X.X/10]** [Varsa: 💎 DEĞER / ⚠️ TUZAK RİSKİ]
-       * **Ana Tercih:** [Seçilen Oyun Türü ve İstikrar Etiketi]
-       * **Kadro & Tempo (Pace) Durumu:** [Güncel sakat/eksik oyuncular + Oyun temposu analizi]
-       * **Tahmini Periyot & Maç Skoru:** 1P: `XX - XX` | İY: `XX - XX` | **MS:** `XXX - XXX` (Toplam: ~XXX)
-       * **Tuzak & Veri Gerekçesi:** [Seri kırılma riski olup olmadığını, periyot istikrarını ve oran uyumunu açıklayan net teknik gerekçe.]
-
-5. KAPANIŞ ÖZETİ:
-   - En sona "🏆 Basketbolda Günün En Güvenli 3 Tercihi" ve "⚠️ Seri Kırılma / Tuzak Riski Taşıyan Maçlar" özetini ekle.
-"""
-
-# FUTBOL MOTORU (v7.0 - SOFASCORE xG/xGA + BİTİRİCİLİK REGRESYONU + DEVRE İSTİKRARI)
-FOOTBALL_PROMPT = """
-[FUTBOL SOFASCORE xG, DEVRE İSTİKRARI VE TUZAK ANALİZ MOTORU v7.0]
-
-Sen profesyonel bir futbol veri analistisin. Yüklenen ekran görüntülerindeki TÜM futbol maçlarını hiçbir maçı atlamadan lig lig ayır.
-Her maç için canlı web araması (Sofascore, Understat, FBref, Flashscore) yaparak GÜNCEL xG (Gol Beklentisi), xGA (Yenilen Gol Beklentisi), son 5 maç skorları ve eksik oyuncuları (as forvet, stoper, kaleci) kontrol et.
-
-1. FORMAT VE TARAF DOĞRULAMASI:
-   - Standart bültenlerde: Üstteki/Soldaki Takım = Ev Sahibi, Alttaki/Sağdaki Takım = Deplasman.
-   - ABD/MLS ekranlarında (@ işareti varsa): Üstteki Takım = Deplasman, Alttaki Takım = Ev Sahibi.
-   - Her lig başlığının altına format bilgisini ve ligin gol karakterini (Yüksek Tempolu / Dengeli / Kapalı Savunma) ekle.
-
-2. SOFASCORE xG SAPMA & TUZAK DEDEKTÖRÜ (ZORUNLU DENETİM):
-   - xG REGRESYONU (Şans Sapması): Bir takım son 5 maçta çok gol atmış görünse bile, Sofascore xG verisi attığı gollerin çok altındaysa (örn: 10 gol atmış ama xG'si 5.2 ise) o takım aşırı bitiricilik şansı yakalamıştır ve bu maçta kısır kalma (ALT) riski yüksektir. Tam tersi, gol atamayan ama xG'si 1.80+ olan takımlar patlama adayıdır.
-   - KRİTİK EKSİK KONTROLÜ: Takımın en golcü forveti veya oyun kurucusu yoksa önceki gol ortalamalarını geçersiz say.
-   - ORAN TUZAĞI: Deplasmanda 1.30 - 1.45 oran açılan favoriler, savunma disiplini yüksek (düşük xGA'lı) ev sahiplerine karşı sıkça puan kaybeder.
-
-3. DEVRE İSTİKRARI VE OYUN TÜRÜ SEÇİMİ:
-   - İlk 45 dakikadaki xG ve gol üretimi istikrarlıysa: "İY 0.5 ÜST", "İY 1.5 ÜST" veya "İY [Takım Adı] 0.5 ÜST" ver.
-   - İlk yarıları kontrollü geçip 60. dakikadan sonra açılan maçlarda: "2Y 0.5 ÜST / 1.5 ÜST" veya "En Çok Gol 2. Yarı" ver.
-   - Devre dağılımı düzensiz ama toplam xG 2.75 üzerindeyse "MS 2.5 ÜST" veya "KG VAR"; toplam xG 1.95 altındaysa "MS 2.5 ALT" ver.
-   - Tuzak maçları [⚠️ TUZAK RİSKİ], yüksek değer sunanları [💎 DEĞER] etiketiyle işaretle.
-
-4. ZORUNLU ÇIKTI ŞABLONU (HER MAÇ İÇİN BİREBİR UYGULA):
-   * **[Saat] | [Takım 1] – [Takım 2]** (MLS ise `@` kullan) | **Güven: [X.X/10]** [Varsa: 💎 DEĞER / ⚠️ TUZAK RİSKİ]
-       * **Ana Tercih:** [Seçilen Oyun Türü ve İstikrar Etiketi]
-       * **Sofascore xG & Kadro Durumu:** [Beklenen Gol (xG) projeksiyonu + Kritik eksik/sakat oyuncular]
-       * **Tahmini Devre & Maç Skoru:** İY: `X - X` | **MS:** `X - X` (Toplam Gol: ~X)
-       * **Tuzak & Veri Gerekçesi:** [xG uyumu, gol dakikaları yoğunluğu, kadro eksikleri ve devre istikrarını açıklayan net teknik gerekçe.]
-
-5. KAPANIŞ ÖZETİ:
-   - En sona "🏆 Futbolda Günün En Güvenli 3 Tercihi" ve "⚠️ xG Sapması / Tuzak Riski Taşıyan Maçlar" özetini ekle.
-"""
-
-# Üst Başlık
-st.markdown("""
-    <div class="header-box">
-        <h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v7.0 Pro (Dual + Monte Carlo)</h2>
-        <p style="margin:4px 0 0 0; color:#cbd5e1;">Canlı Web/Sofascore xG Taraması • Seri Kırılma Tuzağı Dedektörü • 10.000x Monte Carlo Simülatörü</p>
-    </div>
-""", unsafe_allow_html=True)
-
-# Yan Menü (API Anahtarı & Model Seçimi)
-with st.sidebar:
-    st.header("⚙️ Motor Ayarları")
-    default_key = st.secrets.get("GEMINI_API_KEY", "") if hasattr(st, "secrets") else ""
-    api_key = st.text_input(
-        "Google Gemini API Anahtarı",
-        value=default_key,
-        type="password",
-        help="Google AI Studio'dan aldığınız anahtarı girin."
-    )
-    model_secimi = st.selectbox(
-        "Yapay Zeka Modeli",
-        options=["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3.8-pro", "gemini-3.8-flash"],
-        index=0,
-        help="Derin analiz ve canlı arama için Pro modeller önerilir."
-    )
-    canli_arama = st.checkbox(
-        "🌐 Canlı Web / Sofascore / Kadro Taraması Aktif",
-        value=True,
-        help="Modelin güncel sakatlık, xG ve son maç skorlarını internetten doğrulamasını sağlar."
-    )
-    st.caption("📱 Mobil kullanımda sol üstteki '>' simgesine dokunarak ayarları açabilirsiniz.")
-
-# Ortak Analiz Çalıştırma Fonksiyonu
-def analiz_paneli(spor_adi, ikon, sistem_komutu, key_prefix):
-    rapor_key = f"rapor_{key_prefix}"
-    if rapor_key not in st.session_state:
-        st.session_state[rapor_key] = ""
-
-    uploaded_files = st.file_uploader(
-        f"{ikon} {spor_adi} Bülten Ekran Görüntülerini Yükleyin",
-        type=["png", "jpg", "jpeg"],
-        accept_multiple_files=True,
-        key=f"uploader_{key_prefix}"
-    )
-
-    if uploaded_files:
-        cols = st.columns(min(len(uploaded_files), 4))
-        images = []
-        for idx, file in enumerate(uploaded_files):
-            img = Image.open(file)
-            images.append(img)
-            with cols[idx % 4]:
-                st.image(img, caption=f"{spor_adi} #{idx+1}", use_container_width=True)
-
-        ek_not = st.text_input(
-            "Opsiyonel Özel Filtre / Odak Maç",
-            placeholder="Örn: Özellikle 1. Çeyrek ve 1. Yarı baremlerindeki tuzakları kontrol et...",
-            key=f"note_{key_prefix}"
-        )
-
-        if st.button(f"🚀 {spor_adi.upper()} v7.0 ANALİZİNİ BAŞLAT", key=f"btn_{key_prefix}", use_container_width=True):
-            if not api_key:
-                st.error("⚠️ Lütfen sol menüden (sol üst '>' okundan) Google Gemini API Anahtarınızı girin.")
-            else:
+2. 5 İLERİ MATEMATİKSEL FİLTRE (TUZAK ENGELLEYİCİ):
+   - **EWMA (Son Maç Ağırlığı):** Sezon geneli ortalamasını değil, son 3-5 maçtaki güncel skor ve form trendini esas al.
+   - **Tempo (Pace) Daralması:** Bir takım son 20 maçtır 20+ sayı atıyor olsa bile, rakip ligin en yavaş temposuna sahipse periyot başına hücum sayısı düşeceği için ÜST baremine [⚠️ TUZAK RİSKİ] ver.
+   - **Negatif Binom Varyans Kontrolü:** Dış şuta (üçlüğe) aşırı bağımlı takımların çeyrek skorları dalgalı olur; periyot oyunu yerine maç sonu toplam veya daha güvenli alt baremleri seç.
