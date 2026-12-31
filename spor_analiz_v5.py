@@ -4,9 +4,11 @@ import google.generativeai as genai
 import numpy as np
 import pandas as pd
 import sqlite3
+import json
+import re
 import datetime
 
-st.set_page_config(page_title="Spor Analiz Motoru v10.6", page_icon="🏆", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Spor Analiz Motoru v11.0 Auto-Quant", page_icon="🏆", layout="wide", initial_sidebar_state="collapsed")
 
 st.markdown("""
     <style>
@@ -25,7 +27,7 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
-DB_FILE = "quant_bet_tracker_v10.db"
+DB_FILE = "quant_bet_tracker_v11.db"
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
@@ -69,74 +71,79 @@ def kelly_criterion(win_prob, odds, fraction=0.25):
     full_kelly = (((odds - 1.0) * win_prob) - (1.0 - win_prob)) / (odds - 1.0)
     return max(0.0, round(full_kelly * fraction * 100.0, 2))
 
-def run_basketball_quant_sim(recent_scores, team_pace, opp_pace, opp_def, line, is_over, op_odds, cur_odds, miss_pct, three_rate, rest_d, h2h_m, sims=10000):
+def auto_simulate_match(m, sims=10000):
     np.random.seed(42)
-    ewma_s = calculate_ewma(recent_scores)
-    raw_avg = float(np.mean(recent_scores))
-    std_dev = float(np.std(recent_scores)) if len(recent_scores) > 1 else 4.0
-    exp_pace = (team_pace * 0.55) + (opp_pace * 0.45)
-    proj_mean = ewma_s * (exp_pace / 80.0) * (opp_def / 105.0) * (1.0 - (miss_pct / 100.0) * 0.35) * (0.95 if rest_d <= 2 else 1.0)
-    adj_std = max(2.5, std_dev * (1.0 + max(0.0, (three_rate - 0.33) * 1.6)))
-    sim_res = np.maximum(np.random.normal(loc=proj_mean, scale=adj_std, size=sims), 0)
+    sport = m.get("sport", "basketball")
+    line = float(m.get("line", 20.5))
+    is_over = bool(m.get("is_over", True))
+    odds = float(m.get("odds", 1.75))
+    trap = int(m.get("trap_risk", 15))
+    if sport == "basketball":
+        raw_str = str(m.get("recent_scores_csv", "21, 22, 20, 23, 21"))
+        scores = list((float(x.strip()) for x in raw_str.split(",") if x.strip()))
+        ewma_s = calculate_ewma(scores)
+        std_d = max(2.5, float(np.std(scores)) if len(scores) > 1 else 4.0)
+        pace_ratio = ((float(m.get("team_pace", 80.0)) * 0.55) + (float(m.get("opp_pace", 78.0)) * 0.45)) / 80.0
+        proj = ewma_s * pace_ratio
+        sim_res = np.maximum(np.random.normal(loc=proj, scale=std_d, size=sims), 0)
+    else:
+        h_str = str(m.get("home_xg_csv", "1.5, 1.7, 1.4, 1.8, 1.6"))
+        a_str = str(m.get("away_xg_csv", "1.1, 1.3, 1.0, 1.4, 1.2"))
+        h_xg = calculate_ewma(list((float(x.strip()) for x in h_str.split(",") if x.strip())))
+        a_xg = calculate_ewma(list((float(x.strip()) for x in a_str.split(",") if x.strip())))
+        proj = (h_xg * 1.07) + (a_xg * 0.95)
+        sim_res = np.random.poisson(lam=max(0.2, proj), size=sims)
     win_p = float(np.mean(sim_res > line) if is_over else np.mean(sim_res < line))
-    edge = (win_p - (1.0 / cur_odds)) * 100.0
-    trap = 0
-    warns = list()
-    if is_over and (raw_avg > line + 1.5) and (proj_mean - line < 1.0):
-        trap += 35
-        warns.append(f"TARİHİ SERİ TUZAĞI: Eski ort. ({raw_avg:.1f}) yüksek ama beklenti ({proj_mean:.1f}) barem ({line}) sınırında.")
-    if opp_pace < 75.0 and team_pace > 80.0:
-        trap += 25
-        warns.append(f"TEMPO BOĞULMASI: Rakip yavaş oynuyor (Pace: {opp_pace}).")
-    if cur_odds - op_odds >= 0.12:
-        trap += 25
-        warns.append(f"TERS ORAN HAREKETİ: Oran {op_odds} -> {cur_odds} yükseldi.")
-    if abs(h2h_m) >= 20.0:
-        trap += 20
-        warns.append(f"H2H FARK REHAVETİ: Önceki maçlarda ort. {abs(h2h_m):.0f} fark oluşmuş.")
-    if miss_pct >= 20.0:
-        trap += 25
-        warns.append(f"KADRO KAYBI: Hücumların %{miss_pct:.0f}'ini kullanan skorer eksik.")
-    return {"ewma": round(ewma_s, 2), "mean": round(proj_mean, 2), "prob": round(win_p * 100.0, 1), "edge": round(edge, 1), "kelly": kelly_criterion(win_p, cur_odds), "trap": min(100, trap), "warns": warns, "dist": sim_res}
+    edge = (win_p - (1.0 / odds)) * 100.0
+    kelly = kelly_criterion(win_p, odds)
+    return {
+        "match_name": m.get("match_name", "Maç"),
+        "league": m.get("league", "Lig"),
+        "sport": sport,
+        "market": m.get("market", f"{line} {'ÜST' if is_over else 'ALT'}"),
+        "odds": odds,
+        "proj": round(proj, 2),
+        "win_prob": round(win_p * 100.0, 1),
+        "edge": round(edge, 1),
+        "trap_score": trap,
+        "stake_pct": kelly
+    }
 
-def run_football_quant_sim(h_xg, a_xg, h_xga, a_xga, h_act, a_act, line, is_over, op_odds, cur_odds, glicko_rd, sims=10000):
-    np.random.seed(42)
-    h_ewma = calculate_ewma(h_xg)
-    a_ewma = calculate_ewma(a_xg)
-    h_over = h_act - h_ewma
-    a_over = a_act - a_ewma
-    lam_h = (((h_ewma - (h_over * 0.25 if h_over > 0.4 else 0.0)) + a_xga) / 2.0) * 1.07
-    lam_a = (((a_ewma - (a_over * 0.25 if a_over > 0.4 else 0.0)) + h_xga) / 2.0) * 0.95
-    h_sim = np.random.poisson(lam=max(0.1, lam_h), size=sims)
-    a_sim = np.random.poisson(lam=max(0.1, lam_a), size=sims)
-    tot_sim = h_sim + a_sim
-    win_p = float(np.mean(tot_sim > line) if is_over else np.mean(tot_sim < line))
-    edge = (win_p - (1.0 / cur_odds)) * 100.0
-    trap = (30 if (h_over > 0.5 or a_over > 0.5) else 0) + (25 if glicko_rd >= 75 else 0)
-    warns = list()
-    if h_over > 0.5 or a_over > 0.5:
-        warns.append("xG BİTİRİCİLİK SAPMASI: xG beklentisinin çok üzerinde gol atılmış.")
-    if glicko_rd >= 75:
-        warns.append("GLICKO-2 BELİRSİZLİK: Kadro veya form istikrarsızlığı yüksek.")
-    return {"xg": round(lam_h + lam_a, 2), "prob": round(win_p * 100.0, 1), "edge": round(edge, 1), "kelly": kelly_criterion(win_p, cur_odds), "trap": min(100, trap), "warns": warns, "dist": tot_sim}
+AUTO_BASKET_PROMPT = (
+    "[OTOMATİK BASKETBOL KUANTUM ANALİZ MOTORU v11.0]\n"
+    "Yüklenen görseldeki TÜM basketbol maçlarını lig lig ayır, internet aramasıyla sakat/kadro dışı oyuncuları doğrula, 40 dk / 48 dk süre farkını ve Tempo (Pace) daralmasını kontrol et.\n"
+    "Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini Periyot & Maç Skoru ve tek cümlelik Gerekçe yaz.\n"
+    "Raporun EN ALTINA, analiz ettiğin her maçın simülasyon verilerini şu kesin JSON listesi formatında ekle (başka açıklama yazma):\n"
+    "```json\n"
+    '[{"sport": "basketball", "league": "Lig", "match_name": "Takım 1 vs Takım 2", "market": "Tercih", "recent_scores_csv": "22,21,24,20,23", "team_pace": 81.0, "opp_pace": 77.0, "line": 20.5, "is_over": true, "odds": 1.75, "trap_risk": 15}]\n'
+    "```"
+)
 
-BASKETBALL_PROMPT = "[BASKETBOL KUANTUM ANALİZ v10.6] Yüklenen bültendeki TÜM basketbol maçlarını lig lig ayır, internet aramasıyla sakat/kadro dışı oyuncuları kontrol et, 40 dk / 48 dk süre farkını ve Tempo (Pace) daralmasını denetle. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini Periyot & Maç Skoru ve tek cümlelik Gerekçe yaz. En sona Banko 3'lü ve Tuzak Maçları ekle."
-FOOTBALL_PROMPT = "[FUTBOL xG & DEVRE ANALİZ v10.6] Yüklenen bültendeki TÜM futbol maçlarını lig lig ayır, internet aramasıyla sakat/cezalı oyuncuları doğrula, xG sapmalarını ve 0-0 / 1-0 düşük skor ihtimallerini kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini xG, İY/MS Skoru ve Gerekçe yaz. En sona Banko 3'lü ve Tuzak Maçları ekle."
-LIVE_PROMPT = "[CANLI MAÇ ANALİZ v10.6] Yüklenen canlı maç ekran görüntüsünü incele: kalan sürede gereken sayı/gol hızını, erken faul/kart problemine giren oyuncuları ve en mantıklı canlı baremi hesapla."
+AUTO_FOOTBALL_PROMPT = (
+    "[OTOMATİK FUTBOL xG & DIXON-COLES ANALİZ MOTORU v11.0]\n"
+    "Yüklenen görseldeki TÜM futbol maçlarını lig lig ayır, internet aramasıyla sakat/cezalı oyuncuları doğrula, xG sapmalarını ve 0-0 / 1-0 ihtimallerini kontrol et.\n"
+    "Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini xG, İY/MS Skoru ve Gerekçe yaz.\n"
+    "Raporun EN ALTINA, analiz ettiğin her maçın simülasyon verilerini şu kesin JSON listesi formatında ekle (başka açıklama yazma):\n"
+    "```json\n"
+    '[{"sport": "football", "league": "Lig", "match_name": "Ev vs Dep", "market": "MS 2.5 ÜST", "home_xg_csv": "1.6,1.8,1.5,2.0,1.7", "away_xg_csv": "1.2,1.1,1.4,1.3,1.2", "line": 2.5, "is_over": true, "odds": 1.80, "trap_risk": 20}]\n'
+    "```"
+)
 
-st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v10.6 Omega</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">Canlı Kadro • Monte Carlo • EWMA • Dixon-Coles • Kombine Risk & Kasa Günlüğü</p></div>', unsafe_allow_html=True)
+LIVE_PROMPT = "[CANLI MAÇ OTOMATİK ANALİZ v11.0] Yüklenen canlı maç ekranını incele: kalan sürede gereken sayı/gol hızını (PPM/GPM), erken faul/kart problemine giren yıldız oyuncuları ve en mantıklı canlı baremi hesapla."
+
+st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v11.0 Auto-Quant</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">Sıfır Manuel Giriş • Görselden Otomatik 10.000x Monte Carlo, Tuzak & Kelly Analizi</p></div>', unsafe_allow_html=True)
 
 with st.sidebar:
-    st.header("⚙️ Motor Ayarları")
+    st.header("⚙️ Ayarlar")
     default_key = st.secrets.get("GEMINI_API_KEY", "") if hasattr(st, "secrets") else ""
     api_key = st.text_input("Google Gemini API Anahtarı", value=default_key, type="password")
     model_secimi = st.selectbox("Model", ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"), index=0)
     use_web = st.checkbox("🌐 Canlı Kadro Web Taraması", value=True)
-    sim_n = st.slider("Monte Carlo Simülasyon", 5000, 50000, 10000, 5000)
+    sim_n = st.slider("Simülasyon Sayısı", 5000, 30000, 10000, 5000)
 
 def ask_gemini(prompt_txt, imgs, note=""):
     genai.configure(api_key=api_key)
-    full_p = prompt_txt + (f"\nEK TALİMAT: {note}" if note else "")
+    full_p = prompt_txt + (f"\nEK FİLTRE: {note}" if note else "")
     payload = list((full_p,)) + imgs
     if use_web:
         try:
@@ -145,10 +152,12 @@ def ask_gemini(prompt_txt, imgs, note=""):
             pass
     return genai.GenerativeModel(model_secimi).generate_content(payload).text
 
-def render_panel(title, icon, prompt_txt, pfx):
-    rk = f"rep_{pfx}"
+def run_auto_pipeline(title, icon, prompt_txt, pfx):
+    rk, sk = f"rep_{pfx}", f"sim_{pfx}"
     if rk not in st.session_state:
         st.session_state[rk] = ""
+    if sk not in st.session_state:
+        st.session_state[sk] = list()
     files = st.file_uploader(f"{icon} {title} Bülten Ekran Görüntüsü Yükleyin", type=("png", "jpg", "jpeg"), accept_multiple_files=True, key=f"u_{pfx}")
     if files:
         imgs = list((Image.open(f) for f in files))
@@ -156,72 +165,31 @@ def render_panel(title, icon, prompt_txt, pfx):
         for idx, im in enumerate(imgs):
             cols[idx % 4].image(im, use_container_width=True)
         nt = st.text_input("Özel Filtre (Opsiyonel)", key=f"n_{pfx}")
-        if st.button(f"🚀 {title.upper()} ANALİZİNİ BAŞLAT", key=f"b_{pfx}", use_container_width=True):
+        if st.button(f"🚀 {title.upper()} OTOMATİK ANALİZ & SİMÜLASYONU BAŞLAT", key=f"b_{pfx}", use_container_width=True):
             if not api_key:
                 st.error("⚠️ Sol üstteki '>>' okundan Google Gemini API Anahtarınızı girin.")
             else:
-                with st.spinner("🔍 Maçlar ve canlı kadrolar analiz ediliyor..."):
+                with st.spinner("🔍 Görsel okunuyor, canlı kadrolar taranıyor ve 10.000x Monte Carlo otomatik çalıştırılıyor..."):
                     try:
-                        st.session_state[rk] = ask_gemini(prompt_txt, imgs, nt)
+                        raw_out = ask_gemini(prompt_txt, imgs, nt)
+                        st.session_state[rk] = re.sub(r"```json\s*\[.*?\]\s*```", "", raw_out, flags=re.DOTALL)
+                        m_json = re.search(r"```json\s*(\[.*?\])\s*```", raw_out, re.DOTALL)
+                        sim_list = list()
+                        if m_json:
+                            parsed = json.loads(m_json.group(1))
+                            for item in parsed:
+                                sim_list.append(auto_simulate_match(item, sim_n))
+                        st.session_state[sk] = sim_list
                     except Exception as e:
                         st.error(f"Hata: {e}")
     if st.session_state[rk]:
         st.markdown(st.session_state[rk])
-        st.download_button("📥 Raporu İndir (.txt)", st.session_state[rk], file_name=f"{title}_Analiz.txt", key=f"d_{pfx}", use_container_width=True)
-
-t1, t2, t3, t4, t5, t6 = st.tabs(("🏀 BASKETBOL", "⚽ FUTBOL", "⚡ CANLI MAÇ", "🧮 MONTE CARLO", "🎯 KOMBİNE", "📊 GÜNLÜK"))
-with t1:
-    render_panel("Basketbol", "🏀", BASKETBALL_PROMPT, "bk")
-with t2:
-    render_panel("Futbol", "⚽", FOOTBALL_PROMPT, "fb")
-with t3:
-    lf = st.file_uploader("📸 Canlı Maç Ekranı Yükleyin", type=("png", "jpg", "jpeg"), accept_multiple_files=True, key="lv")
-    if lf:
-        li = list((Image.open(f) for f in lf))
-        qt = st.text_input("Canlı Barem / Soru")
-        if st.button("⚡ CANLI ANALİZİ BAŞLAT", use_container_width=True) and api_key:
-            with st.spinner("⚡ Hesaplanıyor..."):
-                st.markdown(ask_gemini(LIVE_PROMPT, li, qt))
-with t4:
-    br = st.radio("Branş:", ("Basketbol", "Futbol"), horizontal=True)
-    if br == "Basketbol":
-        sc_s = st.text_input("Son 5 Skor", "22, 24, 21, 20, 19")
-        ln = st.number_input("Barem", value=18.5, step=0.5)
-        ov = st.selectbox("Yön", ("ÜST", "ALT")) == "ÜST"
-        tp = st.number_input("Takım Pace", value=81.0)
-        op = st.number_input("Rakip Pace", value=74.0)
-        od = st.number_input("Güncel Oran", value=1.55)
-        if st.button("🔬 SİMÜLASYONU ÇALIŞTIR", use_container_width=True):
-            r = run_basketball_quant_sim(list((float(x) for x in sc_s.split(","))), tp, op, 98.0, ln, ov, od, od, 15, 0.36, 2, 10.0, sim_n)
-            st.session_state["last_sim"] = {"sport": "Basketbol", "league": "Genel", "match_name": "Simülasyon Maçı", "market": f"{ln} {'ÜST' if ov else 'ALT'}", "odds": od, "win_prob": r["prob"], "trap_score": r["trap"], "stake_pct": r["kelly"]}
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Gerçek Olasılık", f"%{r['prob']}", f"Edge: {r['edge']:+.1f}%")
-            c2.metric("Düzeltmeli Beklenti", f"{r['mean']} sayı", f"EWMA: {r['ewma']}")
-            c3.metric("Tuzak Puanı", f"{r['trap']}/100", f"Kelly: %{r['kelly']}")
-            hv, be = np.histogram(r["dist"], bins=20)
-            st.bar_chart(pd.DataFrame({"Frekans": hv}, index=list((f"{be[i]:.1f}" for i in range(len(hv))))))
-            for w in r["warns"]:
-                st.warning(w)
-    else:
-        hx = st.text_input("Ev Son 5 xG", "1.4, 1.8, 1.6, 2.1, 1.9")
-        ax = st.text_input("Dep Son 5 xG", "1.1, 1.3, 0.9, 1.5, 1.4")
-        fln = st.number_input("Gol Barem", value=2.5, step=0.5)
-        fod = st.number_input("Oran", value=1.78)
-        if st.button("🔬 FUTBOL SİMÜLASYONU", use_container_width=True):
-            fr = run_football_quant_sim(list((float(x) for x in hx.split(","))), list((float(x) for x in ax.split(","))), 1.15, 1.35, 1.8, 1.4, fln, True, fod, fod, 35, sim_n)
-            st.session_state["last_sim"] = {"sport": "Futbol", "league": "Genel", "match_name": "Futbol Simülasyon", "market": f"{fln} ÜST", "odds": fod, "win_prob": fr["prob"], "trap_score": fr["trap"], "stake_pct": fr["kelly"]}
-            st.metric("Gerçek Olasılık", f"%{fr['prob']}", f"Toplam xG: {fr['xg']}")
-            for w in fr["warns"]:
-                st.warning(w)
-    if "last_sim" in st.session_state:
-        if st.button("💾 Kasa Günlüğüne Kaydet", use_container_width=True):
-            d = st.session_state["last_sim"]
-            add_prediction_to_db(d["sport"], d["league"], d["match_name"], d["market"], d["odds"], d["win_prob"], d["trap_score"], d["stake_pct"])
-            st.success("Kaydedildi!")
-
-with t5:
-    st.info("Simülasyon çalıştırdığınız maçları birleştirerek kombine riski ölçün.")
-
-with t6:
-    st.dataframe(load_predictions_df(), use_container_width=True)
-
+        if st.session_state[sk]:
+            st.subheader("🧮 Otomatik 10.000x Monte Carlo & Tuzak Sonuçları")
+            for idx, s in enumerate(st.session_state[sk]):
+                with st.expander(f"📊 {s['match_name']} | {s['market']} | Gerçek Olasılık: %{s['win_prob']} | Tuzak: %{s['trap_score']}", expanded=True):
+                    c1, c2, c3, c4 = st.columns(4)
+                    c1.metric("Monte Carlo Olasılık", f"%{s['win_prob']}", f"Edge: {s['edge']:+.1f}%")
+                    c2.metric("Düzeltmeli Beklenti", f"{s['proj']}")
+                    c3.metric("Tuzak Riski", f"%{s['trap_score']}")
+                    c4.metric("Çeyrek Kelly Kasa", f"%{s['stake_pct']}")
