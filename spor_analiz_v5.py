@@ -8,7 +8,7 @@ import json
 import re
 import datetime
 
-st.set_page_config(page_title="Spor Analiz Motoru v11.2 Auto-Quant", page_icon="🏆", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Spor Analiz Motoru v11.3 Auto-Quant", page_icon="🏆", layout="wide", initial_sidebar_state="collapsed")
 
 st.markdown("""
 <style>
@@ -67,26 +67,46 @@ def auto_simulate_match(m, sims=10000):
         scores = list((float(x.strip()) for x in raw_str.split(",") if x.strip()))
         ewma_s = calculate_ewma(scores)
         std_d = max(2.5, float(np.std(scores)) if len(scores) > 1 else 4.0)
-        pace_ratio = ((float(m.get("team_pace", 80.0)) * 0.55) + (float(m.get("opp_pace", 78.0)) * 0.45)) / 80.0
+        t_pace = float(m.get("team_pace", 80.0))
+        o_pace = float(m.get("opp_pace", 78.0))
+        pace_ratio = ((t_pace * 0.55) + (o_pace * 0.45)) / 80.0
         proj = ewma_s * pace_ratio
+        # İki takım için tahmini dağılım
+        home_proj = float(m.get("home_proj", round(proj * 0.52, 1)))
+        away_proj = float(m.get("away_proj", round(proj * 0.48, 1)))
         sim_res = np.maximum(np.random.normal(loc=proj, scale=std_d, size=sims), 0)
     else:
         h_str = str(m.get("home_xg_csv", "1.5, 1.7, 1.4, 1.8, 1.6"))
         a_str = str(m.get("away_xg_csv", "1.1, 1.3, 1.0, 1.4, 1.2"))
         h_xg = calculate_ewma(list((float(x.strip()) for x in h_str.split(",") if x.strip())))
         a_xg = calculate_ewma(list((float(x.strip()) for x in a_str.split(",") if x.strip())))
-        proj = (h_xg * 1.07) + (a_xg * 0.95)
+        home_proj = round(h_xg * 1.07, 2)
+        away_proj = round(a_xg * 0.95, 2)
+        proj = home_proj + away_proj
         sim_res = np.random.poisson(lam=max(0.2, proj), size=sims)
     win_p = float(np.mean(sim_res > line) if is_over else np.mean(sim_res < line))
     edge = (win_p - (1.0 / odds)) * 100.0
     kelly = kelly_criterion(win_p, odds)
-    return {"match_name": m.get("match_name", "Maç"), "league": m.get("league", "Lig"), "sport": sport, "market": m.get("market", f"{line} {'ÜST' if is_over else 'ALT'}"), "odds": odds, "proj": round(proj, 2), "win_prob": round(win_p * 100.0, 1), "edge": round(edge, 1), "trap_score": trap, "stake_pct": kelly}
+    return {
+        "match_name": m.get("match_name", "Maç"),
+        "league": m.get("league", "Lig"),
+        "sport": sport,
+        "market": m.get("market", f"{line} {'ÜST' if is_over else 'ALT'}"),
+        "odds": odds,
+        "home_proj": home_proj,
+        "away_proj": away_proj,
+        "proj": round(proj, 2),
+        "win_prob": round(win_p * 100.0, 1),
+        "edge": round(edge, 1),
+        "trap_score": trap,
+        "stake_pct": kelly
+    }
 
-AUTO_BASKET_PROMPT = "[OTOMATİK BASKETBOL KUANTUM ANALİZ v11.2] Yüklenen görseldeki TÜM basketbol maçlarını lig lig ayır, internet aramasıyla sakat/kadro dışı oyuncuları doğrula, 40 dk / 48 dk süre farkını ve Tempo (Pace) daralmasını kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini Periyot & Maç Skoru ve tek cümlelik Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle: ```json\n[{\"sport\": \"basketball\", \"league\": \"Lig\", \"match_name\": \"Takım 1 vs Takım 2\", \"market\": \"Tercih\", \"recent_scores_csv\": \"22,21,24,20,23\", \"team_pace\": 81.0, \"opp_pace\": 77.0, \"line\": 20.5, \"is_over\": true, \"odds\": 1.75, \"trap_risk\": 15}]\n```"
-AUTO_FOOTBALL_PROMPT = "[OTOMATİK FUTBOL xG & DIXON-COLES ANALİZ v11.2] Yüklenen görseldeki TÜM futbol maçlarını lig lig ayır, internet aramasıyla sakat/cezalı oyuncuları doğrula, xG sapmalarını ve 0-0 / 1-0 ihtimallerini kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini xG, İY/MS Skoru ve Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle: ```json\n[{\"sport\": \"football\", \"league\": \"Lig\", \"match_name\": \"Ev vs Dep\", \"market\": \"MS 2.5 ÜST\", \"home_xg_csv\": \"1.6,1.8,1.5,2.0,1.7\", \"away_xg_csv\": \"1.2,1.1,1.4,1.3,1.2\", \"line\": 2.5, \"is_over\": true, \"odds\": 1.80, \"trap_risk\": 20}]\n```"
-LIVE_PROMPT = "[CANLI MAÇ OTOMATİK ANALİZ v11.2] Yüklenen canlı maç ekranını incele: kalan sürede gereken sayı/gol hızını (PPM/GPM), erken faul/kart problemine giren yıldız oyuncuları ve en mantıklı canlı baremi hesapla."
+AUTO_BASKET_PROMPT = "[OTOMATİK BASKETBOL KUANTUM ANALİZ v11.3] Yüklenen görseldeki TÜM basketbol maçlarını lig lig ayır, internet aramasıyla sakat/kadro dışı oyuncuları doğrula, 40 dk / 48 dk süre farkını ve Tempo (Pace) daralmasını kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini Periyot & Maç Skoru ve tek cümlelik Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle (home_proj ve away_proj seçilen baremdeki ev/deplasman sayı beklentisidir): ```json\n[{\"sport\": \"basketball\", \"league\": \"Lig\", \"match_name\": \"Takım 1 vs Takım 2\", \"market\": \"Tercih\", \"recent_scores_csv\": \"22,21,24,20,23\", \"team_pace\": 81.0, \"opp_pace\": 77.0, \"home_proj\": 11.2, \"away_proj\": 10.3, \"line\": 20.5, \"is_over\": true, \"odds\": 1.75, \"trap_risk\": 15}]\n```"
+AUTO_FOOTBALL_PROMPT = "[OTOMATİK FUTBOL xG & DIXON-COLES ANALİZ v11.3] Yüklenen görseldeki TÜM futbol maçlarını lig lig ayır, internet aramasıyla sakat/cezalı oyuncuları doğrula, xG sapmalarını ve 0-0 / 1-0 ihtimallerini kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini xG, İY/MS Skoru ve Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle: ```json\n[{\"sport\": \"football\", \"league\": \"Lig\", \"match_name\": \"Ev vs Dep\", \"market\": \"MS 2.5 ÜST\", \"home_xg_csv\": \"1.6,1.8,1.5,2.0,1.7\", \"away_xg_csv\": \"1.2,1.1,1.4,1.3,1.2\", \"line\": 2.5, \"is_over\": true, \"odds\": 1.80, \"trap_risk\": 20}]\n```"
+LIVE_PROMPT = "[CANLI MAÇ OTOMATİK ANALİZ v11.3] Yüklenen canlı maç ekranını incele: kalan sürede gereken sayı/gol hızını (PPM/GPM), erken faul/kart problemine giren yıldız oyuncuları ve en mantıklı canlı baremi hesapla."
 
-st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v11.2 Auto-Quant</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">Sıfır Manuel Giriş • Görselden Otomatik 10.000x Monte Carlo, Tuzak & Kelly Analizi</p></div>', unsafe_allow_html=True)
+st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v11.3 Auto-Quant</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">Sıfır Manuel Giriş • Görselden Otomatik 10.000x Monte Carlo, Tuzak & Kelly Analizi</p></div>', unsafe_allow_html=True)
 
 with st.sidebar:
     st.header("⚙️ Ayarlar")
@@ -155,14 +175,32 @@ def run_auto_pipeline(title, icon, prompt_txt, pfx):
     if st.session_state[rk]:
         st.markdown(st.session_state[rk])
         if st.session_state[sk]:
-            st.subheader("🧮 Otomatik 10.000x Monte Carlo & Tuzak Sonuçları")
+            st.subheader("📊 Maç Özeti ve Basit Değerlendirme")
             for idx, s in enumerate(st.session_state[sk]):
-                with st.expander(f"📊 {s['match_name']} | {s['market']} | Olasılık: %{s['win_prob']} | Tuzak: %{s['trap_score']}", expanded=True):
+                if s['edge'] > 3.0 and s['trap_score'] < 30:
+                    durum = "🟢 MANTIKLI (Oran Değerli)"
+                elif s['edge'] > 0:
+                    durum = "🟡 ORTA (Düşük Değer)"
+                else:
+                    durum = "🔴 PAS GEÇ (Oran Düşük)"
+
+                with st.expander(f"{durum} | {s['match_name']} ({s['market']} - Oran: {s['odds']})", expanded=True):
                     c1, c2, c3, c4 = st.columns(4)
-                    c1.metric("Monte Carlo Olasılık", f"%{s['win_prob']}", f"Edge: {s['edge']:+.1f}%")
-                    c2.metric("Düzeltmeli Beklenti", f"{s['proj']}")
-                    c3.metric("Tuzak Riski", f"%{s['trap_score']}")
-                    c4.metric("Çeyrek Kelly Kasa", f"%{s['stake_pct']}")
+                    c1.metric("Tutma İhtimali", f"%{s['win_prob']}", f"Oran Avantajı: {s['edge']:+.1f}%")
+                    
+                    if s['sport'] == "football":
+                        c2.metric("Beklenen Gol (xG)", f"Ev: {s['home_proj']} | Dep: {s['away_proj']}", f"Toplam: {s['proj']} Gol")
+                    else:
+                        c2.metric("Beklenen Sayı", f"Ev: {s['home_proj']} | Dep: {s['away_proj']}", f"Toplam: {s['proj']} Sayı")
+                        
+                    c3.metric("Sürpriz / Tuzak Riski", f"%{s['trap_score']}")
+                    c4.metric("Önerilen Kasa Payı", f"%{s['stake_pct']}" if s['stake_pct'] > 0 else "Oynama (%0)")
+
+                    if s['edge'] <= 0:
+                        st.caption("⚠️ Açılan oran bu ihtimal için çok düşük kalmış. Matematiksel olarak kasa ayırmaya değmez.")
+                    else:
+                        st.caption(f"✅ Bu oran istatistiksel olarak avantajlı görünüyor. Kasanızın en fazla %{s['stake_pct']}'i kadar değerlendirilebilir.")
+
                     if st.button("💾 Günlüğe & Kombineye Ekle", key=f"save_{pfx}_{idx}"):
                         add_prediction_to_db(s["sport"], s["league"], s["match_name"], s["market"], s["odds"], s["win_prob"], s["trap_score"], s["stake_pct"])
                         if "parlay" not in st.session_state:
