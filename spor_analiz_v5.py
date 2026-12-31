@@ -13,7 +13,7 @@ import datetime
 # 1. SAYFA AYARLARI VE PROFESYONEL KARANLIK TEMA
 # ==============================================================================
 st.set_page_config(
-    page_title="Spor Analiz Motoru v10.0 Omega Final",
+    page_title="Spor Analiz Motoru v10.1 Omega Final",
     page_icon="🏆",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -100,7 +100,7 @@ def load_predictions_df():
 init_db()
 
 # ==============================================================================
-# 3. HARİCİ VERİ SAĞLAYICI KATMANI (API-SPORTS / SOFASCORE TARZI VERİ ÇEKME)
+# 3. HARİCİ VERİ SAĞLAYICI KATMANI (API-SPORTS / SOFASCORE VERİ ÇEKME)
 # ==============================================================================
 def fetch_api_sports_team_stats(sport: str, team_name: str, api_sports_key: str) -> dict:
     if not api_sports_key or not team_name.strip():
@@ -174,7 +174,7 @@ def run_basketball_quant_sim(
 
     projected_mean = ewma_score * pace_factor * def_factor * usage_penalty * fatigue_penalty
 
-    # Negatif Binom Varyans Düzeltmesi (Dış şut bağımlılığı oynaklığı artırır)
+    # Negatif Binom Varyans Düzeltmesi
     volatility_mult = 1.0 + max(0.0, (three_pt_reliance - 0.33) * 1.6)
     adjusted_std = max(2.5, std_dev * volatility_mult)
 
@@ -187,7 +187,7 @@ def run_basketball_quant_sim(
     kelly_pct = kelly_criterion(win_prob, current_odds)
 
     trap_score = 0
-    warnings = []
+    warnings = list()
 
     if is_over and (raw_avg > line + 1.5) and (projected_mean - line < 1.0):
         trap_score += 35
@@ -220,7 +220,8 @@ def run_basketball_quant_sim(
         "edge": round(edge, 1),
         "kelly_pct": kelly_pct,
         "trap_score": min(100, trap_score),
-        "warnings": warnings
+        "warnings": warnings,
+        "sim_distribution": sim_results
     }
 
 def run_football_quant_sim(
