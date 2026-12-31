@@ -8,7 +8,7 @@ import json
 import re
 import datetime
 
-st.set_page_config(page_title="Spor Analiz Motoru v11.3 Auto-Quant", page_icon="🏆", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Spor Analiz Motoru v12.0 Pro-Quant", page_icon="🏆", layout="wide", initial_sidebar_state="collapsed")
 
 st.markdown("""
 <style>
@@ -20,18 +20,18 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-DB_FILE = "quant_bet_tracker_v11.db"
+DB_FILE = "quant_bet_tracker_v12.db"
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
-    conn.execute("CREATE TABLE IF NOT EXISTS predictions (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, sport TEXT, league TEXT, match_name TEXT, market TEXT, odds REAL, win_prob REAL, trap_score INTEGER, stake_pct REAL, status TEXT DEFAULT 'BEKLEMEDE')")
+    conn.execute("CREATE TABLE IF NOT EXISTS predictions (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, sport TEXT, league TEXT, match_name TEXT, market TEXT, odds REAL, win_prob REAL, consistency INTEGER, trap_score INTEGER, alt_markets TEXT)")
     conn.commit()
     conn.close()
 
-def add_prediction_to_db(sport, league, match_name, market, odds, win_prob, trap_score, stake_pct):
+def add_prediction_to_db(sport, league, match_name, market, odds, win_prob, consistency, trap_score, alt_markets):
     conn = sqlite3.connect(DB_FILE)
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    conn.execute("INSERT INTO predictions (created_at, sport, league, match_name, market, odds, win_prob, trap_score, stake_pct) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (now, sport, league, match_name, market, odds, win_prob, trap_score, stake_pct))
+    conn.execute("INSERT INTO predictions (created_at, sport, league, match_name, market, odds, win_prob, consistency, trap_score, alt_markets) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (now, sport, league, match_name, market, odds, win_prob, consistency, trap_score, alt_markets))
     conn.commit()
     conn.close()
 
@@ -49,12 +49,6 @@ def calculate_ewma(scores, alpha=0.40):
         ewma = alpha * float(s) + (1.0 - alpha) * ewma
     return ewma
 
-def kelly_criterion(win_prob, odds, fraction=0.25):
-    if odds <= 1.0 or win_prob <= 0.0:
-        return 0.0
-    full_kelly = (((odds - 1.0) * win_prob) - (1.0 - win_prob)) / (odds - 1.0)
-    return max(0.0, round(full_kelly * fraction * 100.0, 2))
-
 def auto_simulate_match(m, sims=10000):
     np.random.seed(42)
     sport = m.get("sport", "basketball")
@@ -62,6 +56,7 @@ def auto_simulate_match(m, sims=10000):
     is_over = bool(m.get("is_over", True))
     odds = float(m.get("odds", 1.75))
     trap = int(m.get("trap_risk", 15))
+    consistency = int(m.get("consistency_pct", 75))
     if sport == "basketball":
         raw_str = str(m.get("recent_scores_csv", "21, 22, 20, 23, 21"))
         scores = list((float(x.strip()) for x in raw_str.split(",") if x.strip()))
@@ -71,7 +66,6 @@ def auto_simulate_match(m, sims=10000):
         o_pace = float(m.get("opp_pace", 78.0))
         pace_ratio = ((t_pace * 0.55) + (o_pace * 0.45)) / 80.0
         proj = ewma_s * pace_ratio
-        # İki takım için tahmini dağılım
         home_proj = float(m.get("home_proj", round(proj * 0.52, 1)))
         away_proj = float(m.get("away_proj", round(proj * 0.48, 1)))
         sim_res = np.maximum(np.random.normal(loc=proj, scale=std_d, size=sims), 0)
@@ -86,27 +80,51 @@ def auto_simulate_match(m, sims=10000):
         sim_res = np.random.poisson(lam=max(0.2, proj), size=sims)
     win_p = float(np.mean(sim_res > line) if is_over else np.mean(sim_res < line))
     edge = (win_p - (1.0 / odds)) * 100.0
-    kelly = kelly_criterion(win_p, odds)
     return {
         "match_name": m.get("match_name", "Maç"),
         "league": m.get("league", "Lig"),
         "sport": sport,
         "market": m.get("market", f"{line} {'ÜST' if is_over else 'ALT'}"),
+        "alt_markets": m.get("alt_markets", "1. Periyot: %68 | 1. Yarı: %64"),
         "odds": odds,
         "home_proj": home_proj,
         "away_proj": away_proj,
         "proj": round(proj, 2),
         "win_prob": round(win_p * 100.0, 1),
+        "consistency": consistency,
         "edge": round(edge, 1),
-        "trap_score": trap,
-        "stake_pct": kelly
+        "trap_score": trap
     }
+AUTO_BASKET_PROMPT = """[OTOMATİK BASKETBOL DETAYLI PERİYOT & TARAF ANALİZİ v12.0]
+Yüklenen görseldeki TÜM basketbol maçlarını analiz et. Her maç için şu 5 ihtimali ayrı ayrı yüzdelik istikrar oranlarıyla hesapla:
+1) 1. Periyot Taraf / Handikap ve İstikrar %
+2) 2. Periyot Taraf / Handikap ve İstikrar %
+3) 1. Yarı Taraf ve İstikrar %
+4) 1. Yarı Toplam Alt/Üst ve İstikrar %
+5) Maç Sonu Toplam Alt/Üst ve İstikrar %
 
-AUTO_BASKET_PROMPT = "[OTOMATİK BASKETBOL KUANTUM ANALİZ v11.3] Yüklenen görseldeki TÜM basketbol maçlarını lig lig ayır, internet aramasıyla sakat/kadro dışı oyuncuları doğrula, 40 dk / 48 dk süre farkını ve Tempo (Pace) daralmasını kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini Periyot & Maç Skoru ve tek cümlelik Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle (home_proj ve away_proj seçilen baremdeki ev/deplasman sayı beklentisidir): ```json\n[{\"sport\": \"basketball\", \"league\": \"Lig\", \"match_name\": \"Takım 1 vs Takım 2\", \"market\": \"Tercih\", \"recent_scores_csv\": \"22,21,24,20,23\", \"team_pace\": 81.0, \"opp_pace\": 77.0, \"home_proj\": 11.2, \"away_proj\": 10.3, \"line\": 20.5, \"is_over\": true, \"odds\": 1.75, \"trap_risk\": 15}]\n```"
-AUTO_FOOTBALL_PROMPT = "[OTOMATİK FUTBOL xG & DIXON-COLES ANALİZ v11.3] Yüklenen görseldeki TÜM futbol maçlarını lig lig ayır, internet aramasıyla sakat/cezalı oyuncuları doğrula, xG sapmalarını ve 0-0 / 1-0 ihtimallerini kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini xG, İY/MS Skoru ve Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle: ```json\n[{\"sport\": \"football\", \"league\": \"Lig\", \"match_name\": \"Ev vs Dep\", \"market\": \"MS 2.5 ÜST\", \"home_xg_csv\": \"1.6,1.8,1.5,2.0,1.7\", \"away_xg_csv\": \"1.2,1.1,1.4,1.3,1.2\", \"line\": 2.5, \"is_over\": true, \"odds\": 1.80, \"trap_risk\": 20}]\n```"
-LIVE_PROMPT = "[CANLI MAÇ OTOMATİK ANALİZ v11.3] Yüklenen canlı maç ekranını incele: kalan sürede gereken sayı/gol hızını (PPM/GPM), erken faul/kart problemine giren yıldız oyuncuları ve en mantıklı canlı baremi hesapla."
+Bu 5 seçenek arasından EN YÜKSEK İHTİMALLİ ve EN İSTİKRARLI olanı 'Ana Tercih' olarak belirle. Sakat/kadro dışı oyuncuları internetten doğrula.
+Raporun EN ALTINA her maç için şu kesin JSON listesini ekle (home_proj ve away_proj seçilen baremdeki ev/deplasman sayı beklentisidir):
+```json
+[{"sport": "basketball", "league": "Lig", "match_name": "Takım 1 vs Takım 2", "market": "1. Periyot Ev -1.5 (Ana Tercih)", "alt_markets": "1.P Taraf: %76 | 2.P Taraf: %68 | İY Toplam: %71 | MS Alt/Üst: %64", "recent_scores_csv": "22,21,24,20,23", "team_pace": 81.0, "opp_pace": 77.0, "home_proj": 23.5, "away_proj": 19.0, "line": 40.5, "is_over": true, "odds": 1.75, "consistency_pct": 76, "trap_risk": 15}]
+```"""
 
-st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v11.3 Auto-Quant</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">Sıfır Manuel Giriş • Görselden Otomatik 10.000x Monte Carlo, Tuzak & Kelly Analizi</p></div>', unsafe_allow_html=True)
+AUTO_FOOTBALL_PROMPT = """[OTOMATİK FUTBOL DETAYLI İY/MS & TARAF ANALİZİ v12.0]
+Yüklenen görseldeki TÜM futbol maçlarını analiz et. Her maç için şu 4 ihtimali ayrı ayrı yüzdelik istikrar oranlarıyla hesapla:
+1) 1. Yarı Taraf (İY 1 / İY 0 / İY 2) ve İstikrar %
+2) 1. Yarı Toplam Gol (İY 0.5 Üst / İY 1.5 Alt) ve İstikrar %
+3) Maç Sonu Taraf (MS 1 / MS 2) ve İstikrar %
+4) Maç Sonu Toplam Gol (2.5 Alt / Üst) ve İstikrar %
+
+Bu seçenekler arasından EN YÜKSEK İHTİMALLİ olanı 'Ana Tercih' seç. Sakat/cezalıları internetten kontrol et.
+Raporun EN ALTINA her maç için şu kesin JSON listesini ekle:
+```json
+[{"sport": "football", "league": "Lig", "match_name": "Ev vs Dep", "market": "İY 0.5 ÜST (Ana Tercih)", "alt_markets": "İY Taraf: %65 | İY Toplam: %78 | MS Taraf: %70 | MS 2.5 Alt/Üst: %66", "home_xg_csv": "1.6,1.8,1.5,2.0,1.7", "away_xg_csv": "1.2,1.1,1.4,1.3,1.2", "line": 0.5, "is_over": true, "odds": 1.45, "consistency_pct": 78, "trap_risk": 18}]
+```"""
+
+LIVE_PROMPT = "[CANLI MAÇ OTOMATİK ANALİZ v12.0] Yüklenen canlı maç ekranını incele: 1. Periyot / 2. Periyot / 1. Yarı ve Maç Sonu için en istikrarlı canlı baremi ve yüzdesini çıkar."
+
+st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v12.0 Pro-Quant</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">1P • 2P • İY Taraf/Toplam • MS Alt/Üst Karşılaştırmalı En İyi İhtimal Seçici</p></div>', unsafe_allow_html=True)
 
 with st.sidebar:
     st.header("⚙️ Ayarlar")
@@ -140,6 +158,11 @@ def ask_gemini(prompt_txt, imgs, note=""):
             return "⚠️ **Geçersiz API Anahtarı:** Lütfen sol menüden geçerli bir Gemini API anahtarı girdiğinizden emin olun."
         else:
             return f"⚠️ **API Bağlantı Hatası:** {err_msg}"
+```
+
+### 3. Parça (2. Parçanın Hemen Altına Yapıştırın)
+
+```python
 def run_auto_pipeline(title, icon, prompt_txt, pfx):
     rk, sk = f"rep_{pfx}", f"sim_{pfx}"
     if rk not in st.session_state:
@@ -152,12 +175,12 @@ def run_auto_pipeline(title, icon, prompt_txt, pfx):
         cols = st.columns(min(len(imgs), 4))
         for idx, im in enumerate(imgs):
             cols[idx % 4].image(im, use_container_width=True)
-        nt = st.text_input("Özel Filtre (Opsiyonel)", key=f"n_{pfx}")
-        if st.button(f"🚀 {title.upper()} OTOMATİK ANALİZİ BAŞLAT", key=f"b_{pfx}", use_container_width=True):
+        nt = st.text_input("Özel Filtre (Örn: Sadece 1. Periyot veya Sadece İY)", key=f"n_{pfx}")
+        if st.button(f"🚀 {title.upper()} DETAYLI ANALİZİ BAŞLAT", key=f"b_{pfx}", use_container_width=True):
             if not api_key:
                 st.error("⚠️ Sol üstteki '>>' okundan Google Gemini API Anahtarınızı girin.")
             else:
-                with st.spinner("🔍 Görsel okunuyor, canlı kadrolar taranıyor ve 10.000x Monte Carlo çalışıyor..."):
+                with st.spinner("🔍 Periyot, Yarı ve Maç Sonu istikrar oranları taranıyor..."):
                     raw_out = ask_gemini(prompt_txt, imgs, nt)
                     if raw_out.startswith("⚠️"):
                         st.error(raw_out)
@@ -175,34 +198,29 @@ def run_auto_pipeline(title, icon, prompt_txt, pfx):
     if st.session_state[rk]:
         st.markdown(st.session_state[rk])
         if st.session_state[sk]:
-            st.subheader("📊 Maç Özeti ve Basit Değerlendirme")
+            st.subheader("🎯 En İyi İhtimal ve Periyot / Yarı İstikrar Kartları")
             for idx, s in enumerate(st.session_state[sk]):
-                if s['edge'] > 3.0 and s['trap_score'] < 30:
-                    durum = "🟢 MANTIKLI (Oran Değerli)"
-                elif s['edge'] > 0:
-                    durum = "🟡 ORTA (Düşük Değer)"
+                if s['win_prob'] >= 65 and s['consistency'] >= 70:
+                    durum = "🟢 ÇOK GÜÇLÜ"
+                elif s['win_prob'] >= 55:
+                    durum = "🟡 ORTA / İDEAL"
                 else:
-                    durum = "🔴 PAS GEÇ (Oran Düşük)"
+                    durum = "🔴 RİSKLİ"
 
-                with st.expander(f"{durum} | {s['match_name']} ({s['market']} - Oran: {s['odds']})", expanded=True):
+                with st.expander(f"{durum} | {s['match_name']} ➡️ {s['market']} (Oran: {s['odds']})", expanded=True):
                     c1, c2, c3, c4 = st.columns(4)
-                    c1.metric("Tutma İhtimali", f"%{s['win_prob']}", f"Oran Avantajı: {s['edge']:+.1f}%")
-                    
+                    c1.metric("Ana Tercih İhtimali", f"%{s['win_prob']}", f"Avantaj: {s['edge']:+.1f}%")
+                    c2.metric("Taraf İstikrar Oranı", f"%{s['consistency']}")
                     if s['sport'] == "football":
-                        c2.metric("Beklenen Gol (xG)", f"Ev: {s['home_proj']} | Dep: {s['away_proj']}", f"Toplam: {s['proj']} Gol")
+                        c3.metric("Beklenen Gol (xG)", f"Ev: {s['home_proj']} | Dep: {s['away_proj']}", f"Toplam: {s['proj']} Gol")
                     else:
-                        c2.metric("Beklenen Sayı", f"Ev: {s['home_proj']} | Dep: {s['away_proj']}", f"Toplam: {s['proj']} Sayı")
-                        
-                    c3.metric("Sürpriz / Tuzak Riski", f"%{s['trap_score']}")
-                    c4.metric("Önerilen Kasa Payı", f"%{s['stake_pct']}" if s['stake_pct'] > 0 else "Oynama (%0)")
+                        c3.metric("Beklenen Sayı", f"Ev: {s['home_proj']} | Dep: {s['away_proj']}", f"Toplam: {s['proj']} Sayı")
+                    c4.metric("Tuzak / Sürpriz Riski", f"%{s['trap_score']}")
 
-                    if s['edge'] <= 0:
-                        st.caption("⚠️ Açılan oran bu ihtimal için çok düşük kalmış. Matematiksel olarak kasa ayırmaya değmez.")
-                    else:
-                        st.caption(f"✅ Bu oran istatistiksel olarak avantajlı görünüyor. Kasanızın en fazla %{s['stake_pct']}'i kadar değerlendirilebilir.")
+                    st.info(f"📊 **Diğer Seçenek İhtimalleri:** {s['alt_markets']}")
 
                     if st.button("💾 Günlüğe & Kombineye Ekle", key=f"save_{pfx}_{idx}"):
-                        add_prediction_to_db(s["sport"], s["league"], s["match_name"], s["market"], s["odds"], s["win_prob"], s["trap_score"], s["stake_pct"])
+                        add_prediction_to_db(s["sport"], s["league"], s["match_name"], s["market"], s["odds"], s["win_prob"], s["consistency"], s["trap_score"], s["alt_markets"])
                         if "parlay" not in st.session_state:
                             st.session_state["parlay"] = list()
                         st.session_state["parlay"].append(s)
@@ -222,7 +240,7 @@ with t3:
             if not api_key:
                 st.error("⚠️ Sol üstteki '>>' okundan Google Gemini API Anahtarınızı girin.")
             else:
-                with st.spinner("⚡ Canlı tempo ve faul durumu hesaplanıyor..."):
+                with st.spinner("⚡ Canlı tempo ve periyot durumu hesaplanıyor..."):
                     res = ask_gemini(LIVE_PROMPT, li, qt)
                     if res.startswith("⚠️"):
                         st.error(res)
@@ -232,7 +250,7 @@ with t4:
     p_items = st.session_state.get("parlay", list())
     if p_items:
         pdf = pd.DataFrame(p_items)
-        st.dataframe(pdf.loc[:, ("match_name", "market", "odds", "win_prob", "trap_score")], use_container_width=True)
+        st.dataframe(pdf.loc[:, ("match_name", "market", "odds", "win_prob", "consistency")], use_container_width=True)
         tot_od = float(np.prod(pdf["odds"]))
         comb_p = float(np.prod(pdf["win_prob"] / 100.0))
         st.metric("Kombine Oran", f"{tot_od:.2f}", f"Gerçek Tutma Olasılığı: %{comb_p*100:.1f}")
@@ -242,4 +260,6 @@ with t4:
     else:
         st.info("Basketbol veya Futbol analizinden 'Günlüğe & Kombineye Ekle' butonuna bastığınız maçlar burada otomatik birleşir.")
 with t5:
-    st.dataframe(load_predictions_df(), use_container_width=True)
+    df_gunluk = load_predictions_df()
+    if not df_gunluk.empty:
+        g1, g2, g3 = st.columns(3)
