@@ -13,7 +13,7 @@ import datetime
 # 1. SAYFA AYARLARI VE PROFESYONEL KARANLIK TEMA
 # ==============================================================================
 st.set_page_config(
-    page_title="Spor Analiz Motoru v10.2 Omega Final",
+    page_title="Spor Analiz Motoru v10.3 Omega Verified",
     page_icon="🏆",
     layout="wide",
     initial_sidebar_state="collapsed"
