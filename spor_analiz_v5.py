@@ -120,7 +120,6 @@ def ask_gemini(prompt_txt, imgs, note=""):
             return "⚠️ **Geçersiz API Anahtarı:** Lütfen sol menüden geçerli bir Gemini API anahtarı girdiğinizden emin olun."
         else:
             return f"⚠️ **API Bağlantı Hatası:** {err_msg}"
-
 def run_auto_pipeline(title, icon, prompt_txt, pfx):
     rk, sk = f"rep_{pfx}", f"sim_{pfx}"
     if rk not in st.session_state:
@@ -160,3 +159,49 @@ def run_auto_pipeline(title, icon, prompt_txt, pfx):
             for idx, s in enumerate(st.session_state[sk]):
                 with st.expander(f"📊 {s['match_name']} | {s['market']} | Olasılık: %{s['win_prob']} | Tuzak: %{s['trap_score']}", expanded=True):
                     c1, c2, c3, c4 = st.columns(4)
+                    c1.metric("Monte Carlo Olasılık", f"%{s['win_prob']}", f"Edge: {s['edge']:+.1f}%")
+                    c2.metric("Düzeltmeli Beklenti", f"{s['proj']}")
+                    c3.metric("Tuzak Riski", f"%{s['trap_score']}")
+                    c4.metric("Çeyrek Kelly Kasa", f"%{s['stake_pct']}")
+                    if st.button("💾 Günlüğe & Kombineye Ekle", key=f"save_{pfx}_{idx}"):
+                        add_prediction_to_db(s["sport"], s["league"], s["match_name"], s["market"], s["odds"], s["win_prob"], s["trap_score"], s["stake_pct"])
+                        if "parlay" not in st.session_state:
+                            st.session_state["parlay"] = list()
+                        st.session_state["parlay"].append(s)
+                        st.success("Eklendi!")
+
+t1, t2, t3, t4, t5 = st.tabs(("🏀 BASKETBOL AUTO", "⚽ FUTBOL AUTO", "⚡ CANLI MAÇ", "🎯 KOMBİNE", "📊 GÜNLÜK"))
+with t1:
+    run_auto_pipeline("Basketbol", "🏀", AUTO_BASKET_PROMPT, "bk")
+with t2:
+    run_auto_pipeline("Futbol", "⚽", AUTO_FOOTBALL_PROMPT, "fb")
+with t3:
+    lf = st.file_uploader("📸 Canlı Maç Ekranı Yükleyin", type=("png", "jpg", "jpeg"), accept_multiple_files=True, key="lv")
+    if lf:
+        li = list((Image.open(f) for f in lf))
+        qt = st.text_input("Canlı Barem / Soru")
+        if st.button("⚡ CANLI ANALİZİ BAŞLAT", use_container_width=True):
+            if not api_key:
+                st.error("⚠️ Sol üstteki '>>' okundan Google Gemini API Anahtarınızı girin.")
+            else:
+                with st.spinner("⚡ Canlı tempo ve faul durumu hesaplanıyor..."):
+                    res = ask_gemini(LIVE_PROMPT, li, qt)
+                    if res.startswith("⚠️"):
+                        st.error(res)
+                    else:
+                        st.markdown(res)
+with t4:
+    p_items = st.session_state.get("parlay", list())
+    if p_items:
+        pdf = pd.DataFrame(p_items)
+        st.dataframe(pdf.loc[:, ("match_name", "market", "odds", "win_prob", "trap_score")], use_container_width=True)
+        tot_od = float(np.prod(pdf["odds"]))
+        comb_p = float(np.prod(pdf["win_prob"] / 100.0))
+        st.metric("Kombine Oran", f"{tot_od:.2f}", f"Gerçek Tutma Olasılığı: %{comb_p*100:.1f}")
+        if st.button("🗑️ Kombineyi Temizle"):
+            st.session_state["parlay"] = list()
+            st.rerun()
+    else:
+        st.info("Basketbol veya Futbol analizinden 'Günlüğe & Kombineye Ekle' butonuna bastığınız maçlar burada otomatik birleşir.")
+with t5:
+    st.dataframe(load_predictions_df(), use_container_width=True)
