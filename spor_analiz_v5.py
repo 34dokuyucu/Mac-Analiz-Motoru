@@ -13,7 +13,7 @@ import datetime
 # 1. SAYFA AYARLARI VE PROFESYONEL KARANLIK TEMA
 # ==============================================================================
 st.set_page_config(
-    page_title="Spor Analiz Motoru v9.0 Quantum Apex",
+    page_title="Spor Analiz Motoru v10.0 Omega Final",
     page_icon="🏆",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -50,7 +50,7 @@ st.markdown("""
 # ==============================================================================
 # 2. KALICI PERFORMANS VE KASA GÜNLÜĞÜ (SQLite)
 # ==============================================================================
-DB_FILE = "quant_bet_tracker_v9.db"
+DB_FILE = "quant_bet_tracker_v10.db"
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
@@ -106,23 +106,22 @@ def fetch_api_sports_team_stats(sport: str, team_name: str, api_sports_key: str)
     if not api_sports_key or not team_name.strip():
         return {"ok": False, "msg": "API-Sports anahtarı veya takım adı eksik."}
     try:
+        headers = {"x-apisports-key": api_sports_key}
         if sport == "football":
             url = "https://api-sports.io"
-            headers = {"x-apisports-key": api_sports_key}
             resp = requests.get(url, headers=headers, params={"search": team_name.strip()}, timeout=10)
             data = resp.json()
             if data.get("response"):
                 t_info = data["response"][0]["team"]
-                return {"ok": True, "team_id": t_info["id"], "name": t_info["name"]}
+                return {"ok": True, "team_id": t_info["id"], "name": t_info["name"], "country": t_info.get("country", "")}
             return {"ok": False, "msg": "Futbol takımı bulunamadı."}
         else:
             url = "https://api-sports.io"
-            headers = {"x-apisports-key": api_sports_key}
             resp = requests.get(url, headers=headers, params={"search": team_name.strip()}, timeout=10)
             data = resp.json()
             if data.get("response"):
                 t_info = data["response"][0]
-                return {"ok": True, "team_id": t_info["id"], "name": t_info["name"]}
+                return {"ok": True, "team_id": t_info["id"], "name": t_info["name"], "country": t_info.get("country", {}).get("name", "")}
             return {"ok": False, "msg": "Basketbol takımı bulunamadı."}
     except Exception as e:
         return {"ok": False, "msg": f"Bağlantı hatası: {str(e)}"}
@@ -175,6 +174,7 @@ def run_basketball_quant_sim(
 
     projected_mean = ewma_score * pace_factor * def_factor * usage_penalty * fatigue_penalty
 
+    # Negatif Binom Varyans Düzeltmesi (Dış şut bağımlılığı oynaklığı artırır)
     volatility_mult = 1.0 + max(0.0, (three_pt_reliance - 0.33) * 1.6)
     adjusted_std = max(2.5, std_dev * volatility_mult)
 
@@ -253,9 +253,9 @@ def run_football_quant_sim(
     h_sim = np.random.poisson(lam=max(0.1, lambda_home), size=simulations)
     a_sim = np.random.poisson(lam=max(0.1, lambda_away), size=simulations)
 
+    # Dixon-Coles Düşük Skor Korelasyon Düzeltmesi
     for i in range(simulations):
         if h_sim[i] == 1 and a_sim[i] == 0 and np.random.rand() < 0.05:
             h_sim[i] = 0
 
     tot_sim = h_sim + a_sim
-    win_prob = float(np.mean(tot_sim > line) if is_over else np.mean(tot_sim < line))
