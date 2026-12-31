@@ -13,39 +13,30 @@ import datetime
 # 1. SAYFA AYARLARI VE PROFESYONEL KARANLIK TEMA
 # ==============================================================================
 st.set_page_config(
-    page_title="Spor Analiz Motoru v10.3 Omega Verified",
+    page_title="Spor Analiz Motoru v10.4 Omega Final",
     page_icon="🏆",
     layout="wide",
     initial_sidebar_state="collapsed"
 )
 
-st.markdown("""
-    <style>
-    .main { background-color: #0b0f19; color: #f8fafc; }
-    .stTabs [data-baseweb="tab-list"] { gap: 8px; flex-wrap: wrap; }
-    .stTabs [data-baseweb="tab"] {
-        height: 50px;
-        background-color: #1e293b;
-        border-radius: 10px 10px 0px 0px;
-        padding: 10px 16px;
-        font-size: 14px;
-        font-weight: bold;
-        color: #cbd5e1;
-    }
-    .stTabs [aria-selected="true"] {
-        background-color: #00c853 !important;
-        color: #ffffff !important;
-    }
-    .header-box {
-        padding: 18px 22px;
-        border-radius: 12px;
-        background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-        border-left: 6px solid #00e676;
-        margin-bottom: 16px;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-    }
-    </style>
-""", unsafe_allow_html=True)
+CSS_STYLES = (
+    "<style>"
+    ".main { background-color: #0b0f19; color: #f8fafc; }"
+    ".stTabs [data-baseweb='tab-list'] { gap: 8px; flex-wrap: wrap; }"
+    ".stTabs [data-baseweb='tab'] {"
+    "    height: 50px; background-color: #1e293b; border-radius: 10px 10px 0px 0px;"
+    "    padding: 10px 16px; font-size: 14px; font-weight: bold; color: #cbd5e1;"
+    "}"
+    ".stTabs [aria-selected='true'] { background-color: #00c853 !important; color: #ffffff !important; }"
+    ".header-box {"
+    "    padding: 18px 22px; border-radius: 12px;"
+    "    background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);"
+    "    border-left: 6px solid #00e676; margin-bottom: 16px;"
+    "    box-shadow: 0 4px 12px rgba(0,0,0,0.3);"
+    "}"
+    "</style>"
+)
+st.markdown(CSS_STYLES, unsafe_allow_html=True)
 
 # ==============================================================================
 # 2. KALICI PERFORMANS VE KASA GÜNLÜĞÜ (SQLite)
@@ -55,21 +46,13 @@ DB_FILE = "quant_bet_tracker_v10.db"
 def init_db():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS predictions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            created_at TEXT,
-            sport TEXT,
-            league TEXT,
-            match_name TEXT,
-            market TEXT,
-            odds REAL,
-            win_prob REAL,
-            trap_score INTEGER,
-            stake_pct REAL,
-            status TEXT DEFAULT 'BEKLEMEDE'
-        )
-    """)
+    c.execute(
+        "CREATE TABLE IF NOT EXISTS predictions ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "created_at TEXT, sport TEXT, league TEXT, match_name TEXT, "
+        "market TEXT, odds REAL, win_prob REAL, trap_score INTEGER, "
+        "stake_pct REAL, status TEXT DEFAULT 'BEKLEMEDE')"
+    )
     conn.commit()
     conn.close()
 
@@ -77,10 +60,11 @@ def add_prediction_to_db(sport, league, match_name, market, odds, win_prob, trap
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    c.execute("""
-        INSERT INTO predictions (created_at, sport, league, match_name, market, odds, win_prob, trap_score, stake_pct)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (now, sport, league, match_name, market, odds, win_prob, trap_score, stake_pct))
+    c.execute(
+        "INSERT INTO predictions (created_at, sport, league, match_name, market, odds, win_prob, trap_score, stake_pct) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (now, sport, league, match_name, market, odds, win_prob, trap_score, stake_pct)
+    )
     conn.commit()
     conn.close()
 
@@ -259,3 +243,6 @@ def run_football_quant_sim(
 
     tot_sim = h_sim + a_sim
     win_prob = float(np.mean(tot_sim > line) if is_over else np.mean(tot_sim < line))
+    btts_prob = float(np.mean((h_sim > 0) & (a_sim > 0))) * 100.0
+    implied_prob = 1.0 / current_odds
+    edge = (win_prob - implied_prob) * 100.0
