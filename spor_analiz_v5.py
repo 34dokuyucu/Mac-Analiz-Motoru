@@ -81,6 +81,7 @@ def auto_simulate_match(m, sims=10000):
     edge = (win_p - (1.0 / odds)) * 100.0
     kelly = kelly_criterion(win_p, odds)
     return {"match_name": m.get("match_name", "Maç"), "league": m.get("league", "Lig"), "sport": sport, "market": m.get("market", f"{line} {'ÜST' if is_over else 'ALT'}"), "odds": odds, "proj": round(proj, 2), "win_prob": round(win_p * 100.0, 1), "edge": round(edge, 1), "trap_score": trap, "stake_pct": kelly}
+
 AUTO_BASKET_PROMPT = "[OTOMATİK BASKETBOL KUANTUM ANALİZ v11.2] Yüklenen görseldeki TÜM basketbol maçlarını lig lig ayır, internet aramasıyla sakat/kadro dışı oyuncuları doğrula, 40 dk / 48 dk süre farkını ve Tempo (Pace) daralmasını kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini Periyot & Maç Skoru ve tek cümlelik Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle: ```json\n[{\"sport\": \"basketball\", \"league\": \"Lig\", \"match_name\": \"Takım 1 vs Takım 2\", \"market\": \"Tercih\", \"recent_scores_csv\": \"22,21,24,20,23\", \"team_pace\": 81.0, \"opp_pace\": 77.0, \"line\": 20.5, \"is_over\": true, \"odds\": 1.75, \"trap_risk\": 15}]\n```"
 AUTO_FOOTBALL_PROMPT = "[OTOMATİK FUTBOL xG & DIXON-COLES ANALİZ v11.2] Yüklenen görseldeki TÜM futbol maçlarını lig lig ayır, internet aramasıyla sakat/cezalı oyuncuları doğrula, xG sapmalarını ve 0-0 / 1-0 ihtimallerini kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini xG, İY/MS Skoru ve Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle: ```json\n[{\"sport\": \"football\", \"league\": \"Lig\", \"match_name\": \"Ev vs Dep\", \"market\": \"MS 2.5 ÜST\", \"home_xg_csv\": \"1.6,1.8,1.5,2.0,1.7\", \"away_xg_csv\": \"1.2,1.1,1.4,1.3,1.2\", \"line\": 2.5, \"is_over\": true, \"odds\": 1.80, \"trap_risk\": 20}]\n```"
 LIVE_PROMPT = "[CANLI MAÇ OTOMATİK ANALİZ v11.2] Yüklenen canlı maç ekranını incele: kalan sürede gereken sayı/gol hızını (PPM/GPM), erken faul/kart problemine giren yıldız oyuncuları ve en mantıklı canlı baremi hesapla."
@@ -91,20 +92,38 @@ with st.sidebar:
     st.header("⚙️ Ayarlar")
     default_key = st.secrets.get("GEMINI_API_KEY", "") if hasattr(st, "secrets") else ""
     api_key = st.text_input("Google Gemini API Anahtarı", value=default_key, type="password")
-    model_secimi = st.selectbox("Model", ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"), index=0)
+    model_secimi = st.selectbox("Model", ("gemini-2.5-flash", "gemini-2.5-pro"), index=0)
     use_web = st.checkbox("🌐 Canlı Kadro Web Taraması", value=True)
     sim_n = st.slider("Simülasyon Sayısı", 5000, 30000, 10000, 5000)
 
 def ask_gemini(prompt_txt, imgs, note=""):
-    genai.configure(api_key=api_key)
-    full_p = prompt_txt + (f"\nEK FİLTRE: {note}" if note else "")
-    payload = list((full_p,)) + imgs
-    if use_web:
-        try:
-            return genai.GenerativeModel(model_secimi, tools="google_search_retrieval").generate_content(payload).text
-        except Exception:
-            pass
-    return genai.GenerativeModel(model_secimi).generate_content(payload).text
+    try:
+        genai.configure(api_key=api_key)
+        full_p = prompt_txt + (f"\nEK FİLTRE: {note}" if note else "")
+        
+        # Görsellerin çok büyük olup zaman aşımı (Timeout) yaratmasını engelle
+        optimized_imgs = []
+        for im in imgs:
+            im_copy = im.copy()
+            im_copy.thumbnail((1600, 1600))
+            optimized_imgs.append(im_copy)
+            
+        payload = [full_p] + optimized_imgs
+        
+        if use_web:
+            try:
+                return genai.GenerativeModel(model_secimi, tools="google_search_retrieval").generate_content(payload).text
+            except Exception:
+                pass
+        return genai.GenerativeModel(model_secimi).generate_content(payload).text
+    except Exception as e:
+        err_msg = str(e)
+        if "429" in err_msg:
+            return "⚠️ **Kota Sınırı (429):** Ücretsiz API istek sınırına ulaştınız. Lütfen 30-60 saniye bekleyip tekrar deneyin."
+        elif "400" in err_msg or "API_KEY_INVALID" in err_msg:
+            return "⚠️ **Geçersiz API Anahtarı:** Lütfen sol menüden geçerli bir Gemini API anahtarı girdiğinizden emin olun."
+        else:
+            return f"⚠️ **API Bağlantı Hatası:** {err_msg}"
 
 def run_auto_pipeline(title, icon, prompt_txt, pfx):
     rk, sk = f"rep_{pfx}", f"sim_{pfx}"
@@ -124,60 +143,23 @@ def run_auto_pipeline(title, icon, prompt_txt, pfx):
                 st.error("⚠️ Sol üstteki '>>' okundan Google Gemini API Anahtarınızı girin.")
             else:
                 with st.spinner("🔍 Görsel okunuyor, canlı kadrolar taranıyor ve 10.000x Monte Carlo çalışıyor..."):
-                    try:
-                        raw_out = ask_gemini(prompt_txt, imgs, nt)
+                    raw_out = ask_gemini(prompt_txt, imgs, nt)
+                    if raw_out.startswith("⚠️"):
+                        st.error(raw_out)
+                    else:
                         st.session_state[rk] = re.sub(r"```json\s*\[.*?\]\s*```", "", raw_out, flags=re.DOTALL)
                         m_json = re.search(r"```json\s*(\[.*?\])\s*```", raw_out, re.DOTALL)
                         sim_list = list()
                         if m_json:
-                            for item in json.loads(m_json.group(1)):
-                                sim_list.append(auto_simulate_match(item, sim_n))
+                            try:
+                                for item in json.loads(m_json.group(1)):
+                                    sim_list.append(auto_simulate_match(item, sim_n))
+                            except Exception:
+                                pass
                         st.session_state[sk] = sim_list
-                    except Exception as e:
-                        st.error(f"Hata: {e}")
     if st.session_state[rk]:
         st.markdown(st.session_state[rk])
         if st.session_state[sk]:
             st.subheader("🧮 Otomatik 10.000x Monte Carlo & Tuzak Sonuçları")
             for idx, s in enumerate(st.session_state[sk]):
                 with st.expander(f"📊 {s['match_name']} | {s['market']} | Olasılık: %{s['win_prob']} | Tuzak: %{s['trap_score']}", expanded=True):
-                    c1, c2, c3, c4 = st.columns(4)
-                    c1.metric("Monte Carlo Olasılık", f"%{s['win_prob']}", f"Edge: {s['edge']:+.1f}%")
-                    c2.metric("Düzeltmeli Beklenti", f"{s['proj']}")
-                    c3.metric("Tuzak Riski", f"%{s['trap_score']}")
-                    c4.metric("Çeyrek Kelly Kasa", f"%{s['stake_pct']}")
-                    if st.button("💾 Günlüğe & Kombineye Ekle", key=f"save_{pfx}_{idx}"):
-                        add_prediction_to_db(s["sport"], s["league"], s["match_name"], s["market"], s["odds"], s["win_prob"], s["trap_score"], s["stake_pct"])
-                        if "parlay" not in st.session_state:
-                            st.session_state["parlay"] = list()
-                        st.session_state["parlay"].append(s)
-                        st.success("Eklendi!")
-
-t1, t2, t3, t4, t5 = st.tabs(("🏀 BASKETBOL AUTO", "⚽ FUTBOL AUTO", "⚡ CANLI MAÇ", "🎯 KOMBİNE", "📊 GÜNLÜK"))
-with t1:
-    run_auto_pipeline("Basketbol", "🏀", AUTO_BASKET_PROMPT, "bk")
-with t2:
-    run_auto_pipeline("Futbol", "⚽", AUTO_FOOTBALL_PROMPT, "fb")
-with t3:
-    lf = st.file_uploader("📸 Canlı Maç Ekranı Yükleyin", type=("png", "jpg", "jpeg"), accept_multiple_files=True, key="lv")
-    if lf:
-        li = list((Image.open(f) for f in lf))
-        qt = st.text_input("Canlı Barem / Soru")
-        if st.button("⚡ CANLI ANALİZİ BAŞLAT", use_container_width=True) and api_key:
-            with st.spinner("⚡ Canlı tempo ve faul durumu hesaplanıyor..."):
-                st.markdown(ask_gemini(LIVE_PROMPT, li, qt))
-with t4:
-    p_items = st.session_state.get("parlay", list())
-    if p_items:
-        pdf = pd.DataFrame(p_items)
-        st.dataframe(pdf.loc[:, ("match_name", "market", "odds", "win_prob", "trap_score")], use_container_width=True)
-        tot_od = float(np.prod(pdf["odds"]))
-        comb_p = float(np.prod(pdf["win_prob"] / 100.0))
-        st.metric("Kombine Oran", f"{tot_od:.2f}", f"Gerçek Tutma Olasılığı: %{comb_p*100:.1f}")
-        if st.button("🗑️ Kombineyi Temizle"):
-            st.session_state["parlay"] = list()
-            st.rerun()
-    else:
-        st.info("Basketbol veya Futbol analizinden 'Günlüğe & Kombineye Ekle' butonuna bastığınız maçlar burada otomatik birleşir.")
-with t5:
-    st.dataframe(load_predictions_df(), use_container_width=True)
