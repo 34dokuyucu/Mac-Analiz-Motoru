@@ -183,3 +183,45 @@ with t3:
             with st.spinner("⚡ Hesaplanıyor..."):
                 st.markdown(ask_gemini(LIVE_PROMPT, li, qt))
 with t4:
+    br = st.radio("Branş:", ("Basketbol", "Futbol"), horizontal=True)
+    if br == "Basketbol":
+        sc_s = st.text_input("Son 5 Skor", "22, 24, 21, 20, 19")
+        ln = st.number_input("Barem", value=18.5, step=0.5)
+        ov = st.selectbox("Yön", ("ÜST", "ALT")) == "ÜST"
+        tp = st.number_input("Takım Pace", value=81.0)
+        op = st.number_input("Rakip Pace", value=74.0)
+        od = st.number_input("Güncel Oran", value=1.55)
+        if st.button("🔬 SİMÜLASYONU ÇALIŞTIR", use_container_width=True):
+            r = run_basketball_quant_sim(list((float(x) for x in sc_s.split(","))), tp, op, 98.0, ln, ov, od, od, 15, 0.36, 2, 10.0, sim_n)
+            st.session_state["last_sim"] = {"sport": "Basketbol", "league": "Genel", "match_name": "Simülasyon Maçı", "market": f"{ln} {'ÜST' if ov else 'ALT'}", "odds": od, "win_prob": r["prob"], "trap_score": r["trap"], "stake_pct": r["kelly"]}
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Gerçek Olasılık", f"%{r['prob']}", f"Edge: {r['edge']:+.1f}%")
+            c2.metric("Düzeltmeli Beklenti", f"{r['mean']} sayı", f"EWMA: {r['ewma']}")
+            c3.metric("Tuzak Puanı", f"{r['trap']}/100", f"Kelly: %{r['kelly']}")
+            hv, be = np.histogram(r["dist"], bins=20)
+            st.bar_chart(pd.DataFrame({"Frekans": hv}, index=list((f"{be[i]:.1f}" for i in range(len(hv))))))
+            for w in r["warns"]:
+                st.warning(w)
+    else:
+        hx = st.text_input("Ev Son 5 xG", "1.4, 1.8, 1.6, 2.1, 1.9")
+        ax = st.text_input("Dep Son 5 xG", "1.1, 1.3, 0.9, 1.5, 1.4")
+        fln = st.number_input("Gol Barem", value=2.5, step=0.5)
+        fod = st.number_input("Oran", value=1.78)
+        if st.button("🔬 FUTBOL SİMÜLASYONU", use_container_width=True):
+            fr = run_football_quant_sim(list((float(x) for x in hx.split(","))), list((float(x) for x in ax.split(","))), 1.15, 1.35, 1.8, 1.4, fln, True, fod, fod, 35, sim_n)
+            st.session_state["last_sim"] = {"sport": "Futbol", "league": "Genel", "match_name": "Futbol Simülasyon", "market": f"{fln} ÜST", "odds": fod, "win_prob": fr["prob"], "trap_score": fr["trap"], "stake_pct": fr["kelly"]}
+            st.metric("Gerçek Olasılık", f"%{fr['prob']}", f"Toplam xG: {fr['xg']}")
+            for w in fr["warns"]:
+                st.warning(w)
+    if "last_sim" in st.session_state:
+        if st.button("💾 Kasa Günlüğüne Kaydet", use_container_width=True):
+            d = st.session_state["last_sim"]
+            add_prediction_to_db(d["sport"], d["league"], d["match_name"], d["market"], d["odds"], d["win_prob"], d["trap_score"], d["stake_pct"])
+            st.success("Kaydedildi!")
+
+with t5:
+    st.info("Simülasyon çalıştırdığınız maçları birleştirerek kombine riski ölçün.")
+
+with t6:
+    st.dataframe(load_predictions_df(), use_container_width=True)
+
