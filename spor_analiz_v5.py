@@ -265,3 +265,4 @@ def run_football_quant_sim(
 # ==============================================================================
 # 4. GEMINI AI SİSTEM KOMUTLARI (CANLI ARAMA + JSON VERİ KÖPRÜSÜ DAHİL)
 # ==============================================================================
+BASKETBALL_PROMPT = """
