@@ -8,46 +8,30 @@ import json
 import re
 import datetime
 
-st.set_page_config(page_title="Spor Analiz Motoru v11.0 Auto-Quant", page_icon="🏆", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Spor Analiz Motoru v11.1 Auto-Quant", page_icon="🏆", layout="wide", initial_sidebar_state="collapsed")
 
 st.markdown("""
-    <style>
-    .main { background-color: #0b0f19; color: #f8fafc; }
-    .stTabs [data-baseweb="tab-list"] { gap: 8px; flex-wrap: wrap; }
-    .stTabs [data-baseweb="tab"] {
-        height: 50px; background-color: #1e293b; border-radius: 10px 10px 0px 0px;
-        padding: 10px 16px; font-size: 14px; font-weight: bold; color: #cbd5e1;
-    }
-    .stTabs [aria-selected="true"] { background-color: #00c853 !important; color: #ffffff !important; }
-    .header-box {
-        padding: 18px 22px; border-radius: 12px;
-        background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-        border-left: 6px solid #00e676; margin-bottom: 16px;
-    }
-    </style>
+<style>
+.main { background-color: #0b0f19; color: #f8fafc; }
+.stTabs [data-baseweb="tab-list"] { gap: 8px; flex-wrap: wrap; }
+.stTabs [data-baseweb="tab"] { height: 50px; background-color: #1e293b; border-radius: 10px 10px 0px 0px; padding: 10px 16px; font-size: 14px; font-weight: bold; color: #cbd5e1; }
+.stTabs [aria-selected="true"] { background-color: #00c853 !important; color: #ffffff !important; }
+.header-box { padding: 18px 22px; border-radius: 12px; background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%); border-left: 6px solid #00e676; margin-bottom: 16px; }
+</style>
 """, unsafe_allow_html=True)
 
 DB_FILE = "quant_bet_tracker_v11.db"
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS predictions ("
-        "id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, sport TEXT, league TEXT, "
-        "match_name TEXT, market TEXT, odds REAL, win_prob REAL, trap_score INTEGER, "
-        "stake_pct REAL, status TEXT DEFAULT 'BEKLEMEDE')"
-    )
+    conn.execute("CREATE TABLE IF NOT EXISTS predictions (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, sport TEXT, league TEXT, match_name TEXT, market TEXT, odds REAL, win_prob REAL, trap_score INTEGER, stake_pct REAL, status TEXT DEFAULT 'BEKLEMEDE')")
     conn.commit()
     conn.close()
 
 def add_prediction_to_db(sport, league, match_name, market, odds, win_prob, trap_score, stake_pct):
     conn = sqlite3.connect(DB_FILE)
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    conn.execute(
-        "INSERT INTO predictions (created_at, sport, league, match_name, market, odds, win_prob, trap_score, stake_pct) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (now, sport, league, match_name, market, odds, win_prob, trap_score, stake_pct)
-    )
+    conn.execute("INSERT INTO predictions (created_at, sport, league, match_name, market, odds, win_prob, trap_score, stake_pct) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (now, sport, league, match_name, market, odds, win_prob, trap_score, stake_pct))
     conn.commit()
     conn.close()
 
@@ -96,42 +80,13 @@ def auto_simulate_match(m, sims=10000):
     win_p = float(np.mean(sim_res > line) if is_over else np.mean(sim_res < line))
     edge = (win_p - (1.0 / odds)) * 100.0
     kelly = kelly_criterion(win_p, odds)
-    return {
-        "match_name": m.get("match_name", "Maç"),
-        "league": m.get("league", "Lig"),
-        "sport": sport,
-        "market": m.get("market", f"{line} {'ÜST' if is_over else 'ALT'}"),
-        "odds": odds,
-        "proj": round(proj, 2),
-        "win_prob": round(win_p * 100.0, 1),
-        "edge": round(edge, 1),
-        "trap_score": trap,
-        "stake_pct": kelly
-    }
+    return {"match_name": m.get("match_name", "Maç"), "league": m.get("league", "Lig"), "sport": sport, "market": m.get("market", f"{line} {'ÜST' if is_over else 'ALT'}"), "odds": odds, "proj": round(proj, 2), "win_prob": round(win_p * 100.0, 1), "edge": round(edge, 1), "trap_score": trap, "stake_pct": kelly}
 
-AUTO_BASKET_PROMPT = (
-    "[OTOMATİK BASKETBOL KUANTUM ANALİZ MOTORU v11.0]\n"
-    "Yüklenen görseldeki TÜM basketbol maçlarını lig lig ayır, internet aramasıyla sakat/kadro dışı oyuncuları doğrula, 40 dk / 48 dk süre farkını ve Tempo (Pace) daralmasını kontrol et.\n"
-    "Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini Periyot & Maç Skoru ve tek cümlelik Gerekçe yaz.\n"
-    "Raporun EN ALTINA, analiz ettiğin her maçın simülasyon verilerini şu kesin JSON listesi formatında ekle (başka açıklama yazma):\n"
-    "```json\n"
-    '[{"sport": "basketball", "league": "Lig", "match_name": "Takım 1 vs Takım 2", "market": "Tercih", "recent_scores_csv": "22,21,24,20,23", "team_pace": 81.0, "opp_pace": 77.0, "line": 20.5, "is_over": true, "odds": 1.75, "trap_risk": 15}]\n'
-    "```"
-)
+AUTO_BASKET_PROMPT = "[OTOMATİK BASKETBOL KUANTUM ANALİZ v11.1] Yüklenen görseldeki TÜM basketbol maçlarını lig lig ayır, internet aramasıyla sakat/kadro dışı oyuncuları doğrula, 40 dk / 48 dk süre farkını ve Tempo (Pace) daralmasını kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini Periyot & Maç Skoru ve tek cümlelik Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle: ```json\n[{\"sport\": \"basketball\", \"league\": \"Lig\", \"match_name\": \"Takım 1 vs Takım 2\", \"market\": \"Tercih\", \"recent_scores_csv\": \"22,21,24,20,23\", \"team_pace\": 81.0, \"opp_pace\": 77.0, \"line\": 20.5, \"is_over\": true, \"odds\": 1.75, \"trap_risk\": 15}]\n```"
+AUTO_FOOTBALL_PROMPT = "[OTOMATİK FUTBOL xG & DIXON-COLES ANALİZ v11.1] Yüklenen görseldeki TÜM futbol maçlarını lig lig ayır, internet aramasıyla sakat/cezalı oyuncuları doğrula, xG sapmalarını ve 0-0 / 1-0 ihtimallerini kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini xG, İY/MS Skoru ve Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle: ```json\n[{\"sport\": \"football\", \"league\": \"Lig\", \"match_name\": \"Ev vs Dep\", \"market\": \"MS 2.5 ÜST\", \"home_xg_csv\": \"1.6,1.8,1.5,2.0,1.7\", \"away_xg_csv\": \"1.2,1.1,1.4,1.3,1.2\", \"line\": 2.5, \"is_over\": true, \"odds\": 1.80, \"trap_risk\": 20}]\n```"
+LIVE_PROMPT = "[CANLI MAÇ OTOMATİK ANALİZ v11.1] Yüklenen canlı maç ekranını incele: kalan sürede gereken sayı/gol hızını (PPM/GPM), erken faul/kart problemine giren yıldız oyuncuları ve en mantıklı canlı baremi hesapla."
 
-AUTO_FOOTBALL_PROMPT = (
-    "[OTOMATİK FUTBOL xG & DIXON-COLES ANALİZ MOTORU v11.0]\n"
-    "Yüklenen görseldeki TÜM futbol maçlarını lig lig ayır, internet aramasıyla sakat/cezalı oyuncuları doğrula, xG sapmalarını ve 0-0 / 1-0 ihtimallerini kontrol et.\n"
-    "Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini xG, İY/MS Skoru ve Gerekçe yaz.\n"
-    "Raporun EN ALTINA, analiz ettiğin her maçın simülasyon verilerini şu kesin JSON listesi formatında ekle (başka açıklama yazma):\n"
-    "```json\n"
-    '[{"sport": "football", "league": "Lig", "match_name": "Ev vs Dep", "market": "MS 2.5 ÜST", "home_xg_csv": "1.6,1.8,1.5,2.0,1.7", "away_xg_csv": "1.2,1.1,1.4,1.3,1.2", "line": 2.5, "is_over": true, "odds": 1.80, "trap_risk": 20}]\n'
-    "```"
-)
-
-LIVE_PROMPT = "[CANLI MAÇ OTOMATİK ANALİZ v11.0] Yüklenen canlı maç ekranını incele: kalan sürede gereken sayı/gol hızını (PPM/GPM), erken faul/kart problemine giren yıldız oyuncuları ve en mantıklı canlı baremi hesapla."
-
-st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v11.0 Auto-Quant</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">Sıfır Manuel Giriş • Görselden Otomatik 10.000x Monte Carlo, Tuzak & Kelly Analizi</p></div>', unsafe_allow_html=True)
+st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v11.1 Auto-Quant</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">Sıfır Manuel Giriş • Görselden Otomatik 10.000x Monte Carlo, Tuzak & Kelly Analizi</p></div>', unsafe_allow_html=True)
 
 with st.sidebar:
     st.header("⚙️ Ayarlar")
@@ -165,19 +120,18 @@ def run_auto_pipeline(title, icon, prompt_txt, pfx):
         for idx, im in enumerate(imgs):
             cols[idx % 4].image(im, use_container_width=True)
         nt = st.text_input("Özel Filtre (Opsiyonel)", key=f"n_{pfx}")
-        if st.button(f"🚀 {title.upper()} OTOMATİK ANALİZ & SİMÜLASYONU BAŞLAT", key=f"b_{pfx}", use_container_width=True):
+        if st.button(f"🚀 {title.upper()} OTOMATİK ANALİZİ BAŞLAT", key=f"b_{pfx}", use_container_width=True):
             if not api_key:
                 st.error("⚠️ Sol üstteki '>>' okundan Google Gemini API Anahtarınızı girin.")
             else:
-                with st.spinner("🔍 Görsel okunuyor, canlı kadrolar taranıyor ve 10.000x Monte Carlo otomatik çalıştırılıyor..."):
+                with st.spinner("🔍 Görsel okunuyor, canlı kadrolar taranıyor ve 10.000x Monte Carlo çalışıyor..."):
                     try:
                         raw_out = ask_gemini(prompt_txt, imgs, nt)
                         st.session_state[rk] = re.sub(r"```json\s*\[.*?\]\s*```", "", raw_out, flags=re.DOTALL)
                         m_json = re.search(r"```json\s*(\[.*?\])\s*```", raw_out, re.DOTALL)
                         sim_list = list()
                         if m_json:
-                            parsed = json.loads(m_json.group(1))
-                            for item in parsed:
+                            for item in json.loads(m_json.group(1)):
                                 sim_list.append(auto_simulate_match(item, sim_n))
                         st.session_state[sk] = sim_list
                     except Exception as e:
@@ -187,9 +141,16 @@ def run_auto_pipeline(title, icon, prompt_txt, pfx):
         if st.session_state[sk]:
             st.subheader("🧮 Otomatik 10.000x Monte Carlo & Tuzak Sonuçları")
             for idx, s in enumerate(st.session_state[sk]):
-                with st.expander(f"📊 {s['match_name']} | {s['market']} | Gerçek Olasılık: %{s['win_prob']} | Tuzak: %{s['trap_score']}", expanded=True):
+                with st.expander(f"📊 {s['match_name']} | {s['market']} | Olasılık: %{s['win_prob']} | Tuzak: %{s['trap_score']}", expanded=True):
                     c1, c2, c3, c4 = st.columns(4)
                     c1.metric("Monte Carlo Olasılık", f"%{s['win_prob']}", f"Edge: {s['edge']:+.1f}%")
                     c2.metric("Düzeltmeli Beklenti", f"{s['proj']}")
                     c3.metric("Tuzak Riski", f"%{s['trap_score']}")
                     c4.metric("Çeyrek Kelly Kasa", f"%{s['stake_pct']}")
+                    if st.button("💾 Günlüğe & Kombineye Ekle", key=f"save_{pfx}_{idx}"):
+                        add_prediction_to_db(s["sport"], s["league"], s["match_name"], s["market"], s["odds"], s["win_prob"], s["trap_score"], s["stake_pct"])
+                        if "parlay" not in st.session_state:
+                            st.session_state["parlay"] = list()
+                        st.session_state["parlay"].append(s)
+                        st.success("Eklendi!")
+
