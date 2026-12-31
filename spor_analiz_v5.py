@@ -8,7 +8,7 @@ import json
 import re
 import datetime
 
-st.set_page_config(page_title="Spor Analiz Motoru v11.1 Auto-Quant", page_icon="🏆", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Spor Analiz Motoru v11.2 Auto-Quant", page_icon="🏆", layout="wide", initial_sidebar_state="collapsed")
 
 st.markdown("""
 <style>
@@ -81,12 +81,11 @@ def auto_simulate_match(m, sims=10000):
     edge = (win_p - (1.0 / odds)) * 100.0
     kelly = kelly_criterion(win_p, odds)
     return {"match_name": m.get("match_name", "Maç"), "league": m.get("league", "Lig"), "sport": sport, "market": m.get("market", f"{line} {'ÜST' if is_over else 'ALT'}"), "odds": odds, "proj": round(proj, 2), "win_prob": round(win_p * 100.0, 1), "edge": round(edge, 1), "trap_score": trap, "stake_pct": kelly}
+AUTO_BASKET_PROMPT = "[OTOMATİK BASKETBOL KUANTUM ANALİZ v11.2] Yüklenen görseldeki TÜM basketbol maçlarını lig lig ayır, internet aramasıyla sakat/kadro dışı oyuncuları doğrula, 40 dk / 48 dk süre farkını ve Tempo (Pace) daralmasını kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini Periyot & Maç Skoru ve tek cümlelik Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle: ```json\n[{\"sport\": \"basketball\", \"league\": \"Lig\", \"match_name\": \"Takım 1 vs Takım 2\", \"market\": \"Tercih\", \"recent_scores_csv\": \"22,21,24,20,23\", \"team_pace\": 81.0, \"opp_pace\": 77.0, \"line\": 20.5, \"is_over\": true, \"odds\": 1.75, \"trap_risk\": 15}]\n```"
+AUTO_FOOTBALL_PROMPT = "[OTOMATİK FUTBOL xG & DIXON-COLES ANALİZ v11.2] Yüklenen görseldeki TÜM futbol maçlarını lig lig ayır, internet aramasıyla sakat/cezalı oyuncuları doğrula, xG sapmalarını ve 0-0 / 1-0 ihtimallerini kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini xG, İY/MS Skoru ve Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle: ```json\n[{\"sport\": \"football\", \"league\": \"Lig\", \"match_name\": \"Ev vs Dep\", \"market\": \"MS 2.5 ÜST\", \"home_xg_csv\": \"1.6,1.8,1.5,2.0,1.7\", \"away_xg_csv\": \"1.2,1.1,1.4,1.3,1.2\", \"line\": 2.5, \"is_over\": true, \"odds\": 1.80, \"trap_risk\": 20}]\n```"
+LIVE_PROMPT = "[CANLI MAÇ OTOMATİK ANALİZ v11.2] Yüklenen canlı maç ekranını incele: kalan sürede gereken sayı/gol hızını (PPM/GPM), erken faul/kart problemine giren yıldız oyuncuları ve en mantıklı canlı baremi hesapla."
 
-AUTO_BASKET_PROMPT = "[OTOMATİK BASKETBOL KUANTUM ANALİZ v11.1] Yüklenen görseldeki TÜM basketbol maçlarını lig lig ayır, internet aramasıyla sakat/kadro dışı oyuncuları doğrula, 40 dk / 48 dk süre farkını ve Tempo (Pace) daralmasını kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini Periyot & Maç Skoru ve tek cümlelik Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle: ```json\n[{\"sport\": \"basketball\", \"league\": \"Lig\", \"match_name\": \"Takım 1 vs Takım 2\", \"market\": \"Tercih\", \"recent_scores_csv\": \"22,21,24,20,23\", \"team_pace\": 81.0, \"opp_pace\": 77.0, \"line\": 20.5, \"is_over\": true, \"odds\": 1.75, \"trap_risk\": 15}]\n```"
-AUTO_FOOTBALL_PROMPT = "[OTOMATİK FUTBOL xG & DIXON-COLES ANALİZ v11.1] Yüklenen görseldeki TÜM futbol maçlarını lig lig ayır, internet aramasıyla sakat/cezalı oyuncuları doğrula, xG sapmalarını ve 0-0 / 1-0 ihtimallerini kontrol et. Her maç için Güven Skoru (X.X/10), Tuzak Riski (%XX), Ana Tercih, Tahmini xG, İY/MS Skoru ve Gerekçe yaz. Raporun EN ALTINA her maç için şu kesin JSON listesini ekle: ```json\n[{\"sport\": \"football\", \"league\": \"Lig\", \"match_name\": \"Ev vs Dep\", \"market\": \"MS 2.5 ÜST\", \"home_xg_csv\": \"1.6,1.8,1.5,2.0,1.7\", \"away_xg_csv\": \"1.2,1.1,1.4,1.3,1.2\", \"line\": 2.5, \"is_over\": true, \"odds\": 1.80, \"trap_risk\": 20}]\n```"
-LIVE_PROMPT = "[CANLI MAÇ OTOMATİK ANALİZ v11.1] Yüklenen canlı maç ekranını incele: kalan sürede gereken sayı/gol hızını (PPM/GPM), erken faul/kart problemine giren yıldız oyuncuları ve en mantıklı canlı baremi hesapla."
-
-st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v11.1 Auto-Quant</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">Sıfır Manuel Giriş • Görselden Otomatik 10.000x Monte Carlo, Tuzak & Kelly Analizi</p></div>', unsafe_allow_html=True)
+st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v11.2 Auto-Quant</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">Sıfır Manuel Giriş • Görselden Otomatik 10.000x Monte Carlo, Tuzak & Kelly Analizi</p></div>', unsafe_allow_html=True)
 
 with st.sidebar:
     st.header("⚙️ Ayarlar")
@@ -154,3 +153,31 @@ def run_auto_pipeline(title, icon, prompt_txt, pfx):
                         st.session_state["parlay"].append(s)
                         st.success("Eklendi!")
 
+t1, t2, t3, t4, t5 = st.tabs(("🏀 BASKETBOL AUTO", "⚽ FUTBOL AUTO", "⚡ CANLI MAÇ", "🎯 KOMBİNE", "📊 GÜNLÜK"))
+with t1:
+    run_auto_pipeline("Basketbol", "🏀", AUTO_BASKET_PROMPT, "bk")
+with t2:
+    run_auto_pipeline("Futbol", "⚽", AUTO_FOOTBALL_PROMPT, "fb")
+with t3:
+    lf = st.file_uploader("📸 Canlı Maç Ekranı Yükleyin", type=("png", "jpg", "jpeg"), accept_multiple_files=True, key="lv")
+    if lf:
+        li = list((Image.open(f) for f in lf))
+        qt = st.text_input("Canlı Barem / Soru")
+        if st.button("⚡ CANLI ANALİZİ BAŞLAT", use_container_width=True) and api_key:
+            with st.spinner("⚡ Canlı tempo ve faul durumu hesaplanıyor..."):
+                st.markdown(ask_gemini(LIVE_PROMPT, li, qt))
+with t4:
+    p_items = st.session_state.get("parlay", list())
+    if p_items:
+        pdf = pd.DataFrame(p_items)
+        st.dataframe(pdf.loc[:, ("match_name", "market", "odds", "win_prob", "trap_score")], use_container_width=True)
+        tot_od = float(np.prod(pdf["odds"]))
+        comb_p = float(np.prod(pdf["win_prob"] / 100.0))
+        st.metric("Kombine Oran", f"{tot_od:.2f}", f"Gerçek Tutma Olasılığı: %{comb_p*100:.1f}")
+        if st.button("🗑️ Kombineyi Temizle"):
+            st.session_state["parlay"] = list()
+            st.rerun()
+    else:
+        st.info("Basketbol veya Futbol analizinden 'Günlüğe & Kombineye Ekle' butonuna bastığınız maçlar burada otomatik birleşir.")
+with t5:
+    st.dataframe(load_predictions_df(), use_container_width=True)
