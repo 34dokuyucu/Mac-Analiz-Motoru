@@ -95,33 +95,8 @@ def auto_simulate_match(m, sims=10000):
         "edge": round(edge, 1),
         "trap_score": trap
     }
-AUTO_BASKET_PROMPT = """[OTOMATİK BASKETBOL DETAYLI PERİYOT & TARAF ANALİZİ v12.0]
-Yüklenen görseldeki TÜM basketbol maçlarını analiz et. Her maç için şu 5 ihtimali ayrı ayrı yüzdelik istikrar oranlarıyla hesapla:
-1) 1. Periyot Taraf / Handikap ve İstikrar %
-2) 2. Periyot Taraf / Handikap ve İstikrar %
-3) 1. Yarı Taraf ve İstikrar %
-4) 1. Yarı Toplam Alt/Üst ve İstikrar %
-5) Maç Sonu Toplam Alt/Üst ve İstikrar %
-
-Bu 5 seçenek arasından EN YÜKSEK İHTİMALLİ ve EN İSTİKRARLI olanı 'Ana Tercih' olarak belirle. Sakat/kadro dışı oyuncuları internetten doğrula.
-Raporun EN ALTINA her maç için şu kesin JSON listesini ekle (home_proj ve away_proj seçilen baremdeki ev/deplasman sayı beklentisidir):
-```json
-[{"sport": "basketball", "league": "Lig", "match_name": "Takım 1 vs Takım 2", "market": "1. Periyot Ev -1.5 (Ana Tercih)", "alt_markets": "1.P Taraf: %76 | 2.P Taraf: %68 | İY Toplam: %71 | MS Alt/Üst: %64", "recent_scores_csv": "22,21,24,20,23", "team_pace": 81.0, "opp_pace": 77.0, "home_proj": 23.5, "away_proj": 19.0, "line": 40.5, "is_over": true, "odds": 1.75, "consistency_pct": 76, "trap_risk": 15}]
-```"""
-
-AUTO_FOOTBALL_PROMPT = """[OTOMATİK FUTBOL DETAYLI İY/MS & TARAF ANALİZİ v12.0]
-Yüklenen görseldeki TÜM futbol maçlarını analiz et. Her maç için şu 4 ihtimali ayrı ayrı yüzdelik istikrar oranlarıyla hesapla:
-1) 1. Yarı Taraf (İY 1 / İY 0 / İY 2) ve İstikrar %
-2) 1. Yarı Toplam Gol (İY 0.5 Üst / İY 1.5 Alt) ve İstikrar %
-3) Maç Sonu Taraf (MS 1 / MS 2) ve İstikrar %
-4) Maç Sonu Toplam Gol (2.5 Alt / Üst) ve İstikrar %
-
-Bu seçenekler arasından EN YÜKSEK İHTİMALLİ olanı 'Ana Tercih' seç. Sakat/cezalıları internetten kontrol et.
-Raporun EN ALTINA her maç için şu kesin JSON listesini ekle:
-```json
-[{"sport": "football", "league": "Lig", "match_name": "Ev vs Dep", "market": "İY 0.5 ÜST (Ana Tercih)", "alt_markets": "İY Taraf: %65 | İY Toplam: %78 | MS Taraf: %70 | MS 2.5 Alt/Üst: %66", "home_xg_csv": "1.6,1.8,1.5,2.0,1.7", "away_xg_csv": "1.2,1.1,1.4,1.3,1.2", "line": 0.5, "is_over": true, "odds": 1.45, "consistency_pct": 78, "trap_risk": 18}]
-```"""
-
+AUTO_BASKET_PROMPT = "[OTOMATİK BASKETBOL DETAYLI PERİYOT & TARAF ANALİZİ v12.0] Yüklenen görseldeki TÜM basketbol maçlarını analiz et. Her maç için 1. Periyot Taraf, 2. Periyot Taraf, 1. Yarı Taraf, 1. Yarı Toplam ve Maç Sonu Alt/Üst istikrar yüzdelerini hesapla; en yüksek ihtimalli olanı Ana Tercih seç. Sakat/kadro dışı oyuncuları doğrula. Raporun EN ALTINA her maç için şu JSON listesini ekle: ```json\n[{\"sport\": \"basketball\", \"league\": \"Lig\", \"match_name\": \"Takım 1 vs Takım 2\", \"market\": \"1. Periyot Ev -1.5\", \"alt_markets\": \"1.P Taraf: %76 | 2.P Taraf: %68 | İY Toplam: %71 | MS Alt/Üst: %64\", \"recent_scores_csv\": \"22,21,24,20,23\", \"team_pace\": 81.0, \"opp_pace\": 77.0, \"home_proj\": 23.5, \"away_proj\": 19.0, \"line\": 40.5, \"is_over\": true, \"odds\": 1.75, \"consistency_pct\": 76, \"trap_risk\": 15}]\n```"
+AUTO_FOOTBALL_PROMPT = "[OTOMATİK FUTBOL DETAYLI İY/MS & TARAF ANALİZİ v12.0] Yüklenen görseldeki TÜM futbol maçlarını analiz et. Her maç için 1. Yarı Taraf, 1. Yarı Toplam, Maç Sonu Taraf ve Maç Sonu Alt/Üst istikrar yüzdelerini hesapla; en yüksek ihtimalli olanı Ana Tercih seç. Sakat/cezalıları kontrol et. Raporun EN ALTINA her maç için şu JSON listesini ekle: ```json\n[{\"sport\": \"football\", \"league\": \"Lig\", \"match_name\": \"Ev vs Dep\", \"market\": \"İY 0.5 ÜST\", \"alt_markets\": \"İY Taraf: %65 | İY Toplam: %78 | MS Taraf: %70 | MS 2.5 Alt/Üst: %66\", \"home_xg_csv\": \"1.6,1.8,1.5,2.0,1.7\", \"away_xg_csv\": \"1.2,1.1,1.4,1.3,1.2\", \"line\": 0.5, \"is_over\": true, \"odds\": 1.45, \"consistency_pct\": 78, \"trap_risk\": 18}]\n```"
 LIVE_PROMPT = "[CANLI MAÇ OTOMATİK ANALİZ v12.0] Yüklenen canlı maç ekranını incele: 1. Periyot / 2. Periyot / 1. Yarı ve Maç Sonu için en istikrarlı canlı baremi ve yüzdesini çıkar."
 
 st.markdown('<div class="header-box"><h2 style="margin:0; color:#00e676;">🏆 Spor Analiz Motoru v12.0 Pro-Quant</h2><p style="margin:4px 0 0 0; color:#cbd5e1;">1P • 2P • İY Taraf/Toplam • MS Alt/Üst Karşılaştırmalı En İyi İhtimal Seçici</p></div>', unsafe_allow_html=True)
@@ -158,11 +133,6 @@ def ask_gemini(prompt_txt, imgs, note=""):
             return "⚠️ **Geçersiz API Anahtarı:** Lütfen sol menüden geçerli bir Gemini API anahtarı girdiğinizden emin olun."
         else:
             return f"⚠️ **API Bağlantı Hatası:** {err_msg}"
-```
-
-### 3. Parça (2. Parçanın Hemen Altına Yapıştırın)
-
-```python
 def run_auto_pipeline(title, icon, prompt_txt, pfx):
     rk, sk = f"rep_{pfx}", f"sim_{pfx}"
     if rk not in st.session_state:
@@ -225,7 +195,6 @@ def run_auto_pipeline(title, icon, prompt_txt, pfx):
                             st.session_state["parlay"] = list()
                         st.session_state["parlay"].append(s)
                         st.success("Eklendi!")
-
 t1, t2, t3, t4, t5 = st.tabs(("🏀 BASKETBOL AUTO", "⚽ FUTBOL AUTO", "⚡ CANLI MAÇ", "🎯 KOMBİNE", "📊 GÜNLÜK"))
 with t1:
     run_auto_pipeline("Basketbol", "🏀", AUTO_BASKET_PROMPT, "bk")
@@ -263,3 +232,35 @@ with t5:
     df_gunluk = load_predictions_df()
     if not df_gunluk.empty:
         g1, g2, g3 = st.columns(3)
+        g1.metric("Toplam Kayıt", f"{len(df_gunluk)} Maç")
+        g2.metric("Ort. İhtimal", f"%{df_gunluk['win_prob'].mean():.1f}")
+        yuksek_sayisi = len(df_gunluk[df_gunluk['win_prob'] >= 65])
+        g3.metric("🟢 Çok Güçlü", f"{yuksek_sayisi} Maç")
+
+        def seviye_etiketi(p):
+            if p >= 65:
+                return f"🟢 %{p:.1f}"
+            elif p >= 55:
+                return f"🟡 %{p:.1f}"
+            else:
+                return f"🔴 %{p:.1f}"
+
+        df_goster = pd.DataFrame({
+            "Maç": df_gunluk["match_name"],
+            "Ana Tercih": df_gunluk["market"],
+            "Oran": df_gunluk["odds"],
+            "İhtimal": df_gunluk["win_prob"].apply(seviye_etiketi),
+            "İstikrar": df_gunluk["consistency"].apply(lambda x: f"%{x}"),
+            "Diğer Seçenekler": df_gunluk["alt_markets"]
+        })
+
+        st.dataframe(df_goster, use_container_width=True, hide_index=True)
+
+        if st.button("🗑️ Günlük Geçmişini Temizle"):
+            conn = sqlite3.connect(DB_FILE)
+            conn.execute("DELETE FROM predictions")
+            conn.commit()
+            conn.close()
+            st.rerun()
+    else:
+        st.info("Henüz günlüğe eklenmiş bir analiz bulunmuyor.")
